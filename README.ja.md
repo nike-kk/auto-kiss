@@ -4,7 +4,7 @@ AutoKissは、**コイカツ（KK）**および**コイカツ！サンシャイ�
 
 接近判定、モード判定、Finishアクションのポリシー、AutoKissの状態機械はこのプラグインが管理します。ゲーム側のキス実行にはAutoKiss内蔵エンジンを使用し、必要に応じてSensibleHをフォールバックまたは明示的なプロバイダーとして利用できます。
 
-> **バージョン：** `0.1.0`
+> **バージョン：** `0.1.1`
 
 English: [README.md](README.md)  
 简体中文: [README.zh-CN.md](README.zh-CN.md)
@@ -13,14 +13,15 @@ English: [README.md](README.md)
 
 | ゲーム | DLL | リリースZIP |
 | --- | --- | --- |
-| コイカツ | `KK_AutoKiss.dll` | `AutoKiss_v0.1.0_KK.zip` |
-| コイカツ！サンシャイン | `KKS_AutoKiss.dll` | `AutoKiss_v0.1.0_KKS.zip` |
+| コイカツ | `KK_AutoKiss.dll` | `AutoKiss_v0.1.1_KK.zip` |
+| コイカツ！サンシャイン | `KKS_AutoKiss.dll` | `AutoKiss_v0.1.1_KKS.zip` |
 
 KK版とKKS版は別ビルドです。対象ゲームに対応するDLLだけを導入してください。
 
 ## 主な機能
 
 - 通常の非VR Hシーンで、カメラと口元の接近からキスを開始
+- 複数女性がいるシーンでは、カメラに明確に近い表示中の女性の口元へ対象を自動切替
 - カメラMODを考慮したFOVベースのOptical distance
 - 任意でWorld distanceを併用
 - Aibu・Houshi・Sonyuごとの有効／無効設定
@@ -130,8 +131,8 @@ build-all.cmd
 生成物：
 
 ```text
-dist/AutoKiss_v0.1.0_KK.zip
-dist/AutoKiss_v0.1.0_KKS.zip
+dist/AutoKiss_v0.1.1_KK.zip
+dist/AutoKiss_v0.1.1_KKS.zip
 dist/SHA256SUMS.txt
 ```
 

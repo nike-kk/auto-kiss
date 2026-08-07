@@ -32,6 +32,7 @@ namespace AutoKiss
         private Camera _camera;
         private int _cameraCandidateCount;
         private string _cameraCandidateSummary = "-";
+        private string _cameraSelectionReason = "-";
         private FemaleTarget _target;
         private List<FemaleTarget> _targets = new List<FemaleTarget>();
         private DiagnosticSample _sample;
@@ -110,6 +111,11 @@ namespace AutoKiss
                 _cameraScanTimer = Mathf.Max(0.10f, _config.CameraRescanIntervalSeconds.Value);
                 RefreshCamera();
             }
+
+            // The expensive character scan is periodic, but the already-discovered female targets
+            // are rescored every frame. This lets multi-partner scenes follow the woman whose mouth
+            // the camera is actually approaching instead of keeping the first resolved character.
+            RefreshSelectedTarget();
 
             if (!RuntimeUtil.IsAliveAndActive(_camera) || _target == null || !_target.IsValid)
             {
@@ -251,42 +257,68 @@ namespace AutoKiss
             }
 
             _targets = _femaleResolver.ResolveTargets(_camera);
-            _target = _femaleResolver.SelectTarget(_targets);
+            RefreshSelectedTarget();
+        }
 
-            string targetIdentity = _target == null ? "" : _target.Identity;
-            if (!String.Equals(targetIdentity, _lastTargetIdentity, StringComparison.Ordinal))
+        // Re-evaluates the selected female without performing another scene-wide character scan.
+        // When multiple women are present, FemaleResolver applies proximity scoring plus a small
+        // hysteresis. A genuine target change releases the previous plugin-owned kiss before the
+        // normal state machine can arm against the newly selected mouth.
+        private void RefreshSelectedTarget()
+        {
+            FemaleTarget selected = _femaleResolver.SelectTarget(
+                _targets,
+                _camera,
+                _config.PlayerMouthOffset,
+                Mathf.Max(1f, _config.ReferenceFov.Value),
+                _config.UseWorldDistance.Value);
+
+            string targetIdentity = selected == null ? "" : selected.Identity;
+            bool targetChanged = !String.Equals(targetIdentity, _lastTargetIdentity, StringComparison.Ordinal);
+            _target = selected;
+
+            if (!targetChanged)
             {
-                bool changedFromExistingTarget = !String.IsNullOrEmpty(_lastTargetIdentity);
-                _lastTargetIdentity = targetIdentity;
-                _proximityCalculator.Reset();
-                if (changedFromExistingTarget)
-                {
-                    _kissController.ForceStop("female target changed");
-                }
-
-                if (_target == null)
-                {
-                    _log.LogWarning("AutoKiss could not resolve an active female mouth target.");
-                }
-                else
-                {
-                    _log.LogInfo("AutoKiss target: " + _target.Identity +
-                        " | mouth=" + _target.MouthSourceName +
-                        " | head=" + _target.HeadSourceName);
-                }
-                _cameraScanTimer = 0f;
+                return;
             }
+
+            bool changedFromExistingTarget = !String.IsNullOrEmpty(_lastTargetIdentity);
+            _lastTargetIdentity = targetIdentity;
+            _proximityCalculator.Reset();
+
+            if (changedFromExistingTarget)
+            {
+                _kissController.ForceStop("female target changed");
+            }
+
+            if (_target == null)
+            {
+                _log.LogWarning("AutoKiss could not resolve an active female mouth target.");
+            }
+            else
+            {
+                _log.LogInfo("AutoKiss target: " + _target.Identity +
+                    " | mouth=" + _target.MouthSourceName +
+                    " | mouthResolution=" + _target.MouthResolution +
+                    " | headLocalDistance=" + _target.MouthHeadLocalDistance.ToString("0.000") +
+                    " | head=" + _target.HeadSourceName);
+            }
+
+            // Camera scoring can depend on the active female target. Re-evaluate camera candidates
+            // promptly after a partner switch instead of waiting for the normal rescan interval.
+            _cameraScanTimer = 0f;
         }
 
         // Camera mods may replace or enable cameras at runtime, so the selected camera is rescored
         // periodically instead of being cached for the entire H scene.
         private void RefreshCamera()
         {
-            CameraSelection selection = _cameraResolver.Resolve(_target);
+            CameraSelection selection = _cameraResolver.Resolve(_target, _camera);
             Camera previousCamera = _camera;
             _camera = selection.Camera;
             _cameraCandidateCount = selection.CandidateCount;
             _cameraCandidateSummary = selection.CandidateSummary;
+            _cameraSelectionReason = selection.SelectionReason;
             string cameraIdentity = RuntimeUtil.CameraIdentity(_camera);
             if (!String.Equals(cameraIdentity, _lastCameraIdentity, StringComparison.Ordinal))
             {
@@ -300,11 +332,11 @@ namespace AutoKiss
 
                 if (_camera == null)
                 {
-                    _log.LogWarning("AutoKiss could not resolve an active game camera.");
+                    _log.LogWarning("AutoKiss could not resolve an active game camera. " + selection.SelectionReason);
                 }
                 else
                 {
-                    _log.LogInfo("AutoKiss camera: " + cameraIdentity);
+                    _log.LogInfo("AutoKiss camera: " + cameraIdentity + " | " + selection.SelectionReason);
                 }
             }
         }
@@ -316,6 +348,7 @@ namespace AutoKiss
             _camera = null;
             _cameraCandidateCount = 0;
             _cameraCandidateSummary = "-";
+            _cameraSelectionReason = "-";
             _target = null;
             _targets.Clear();
             _sample = DiagnosticSample.Empty;
@@ -341,6 +374,7 @@ namespace AutoKiss
             state.Camera = _camera;
             state.CameraCandidateCount = _cameraCandidateCount;
             state.CameraCandidateSummary = _cameraCandidateSummary;
+            state.CameraSelectionReason = _cameraSelectionReason;
             state.Target = _target;
             state.TargetCount = _targets == null ? 0 : _targets.Count;
             state.TargetDisplayIndex = _femaleResolver.SelectedDisplayIndex;

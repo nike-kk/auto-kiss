@@ -26,7 +26,7 @@ namespace AutoKiss
             GUI.Box(rect, GUIContent.none, _boxStyle);
 
             GUILayout.BeginArea(new Rect(rect.x + 12f, rect.y + 8f, rect.width - 24f, rect.height - 16f));
-            GUILayout.Label("AutoKiss v0.1.0 — diagnostics", _headerStyle);
+            GUILayout.Label("AutoKiss v0.1.1 — diagnostics", _headerStyle);
             GUILayout.Label("Shortcuts are unassigned by default. Configure diagnostic keys in Debug Mode.", _labelStyle);
             GUILayout.Label("SensibleH activity and ownership are resolved at runtime. AutoKiss does not control tongue or FrenchKiss effects.", _labelStyle);
 
@@ -104,6 +104,7 @@ namespace AutoKiss
 
             Line(builder, "Camera", camera == null ? "NOT RESOLVED" : RuntimeUtil.CameraIdentity(camera));
             Line(builder, "Camera candidates", state.CameraCandidateCount + "  " + Safe(state.CameraCandidateSummary));
+            Line(builder, "Camera selection", Safe(state.CameraSelectionReason));
             if (camera != null)
             {
                 Line(builder, "Camera path", RuntimeUtil.TransformPath(camera.transform));
@@ -117,6 +118,8 @@ namespace AutoKiss
             if (state.Target != null)
             {
                 Line(builder, "Mouth / head source", state.Target.MouthSourceName + " / " + state.Target.HeadSourceName);
+                Line(builder, "Mouth anchor", Safe(state.Target.MouthResolution) +
+                    "  head-local distance=" + F(state.Target.MouthHeadLocalDistance));
             }
 
             Line(builder, "Player mouth offset", V(state.PlayerMouthOffset));

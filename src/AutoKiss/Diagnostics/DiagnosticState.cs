@@ -18,6 +18,7 @@ namespace AutoKiss
         internal Camera Camera;
         internal int CameraCandidateCount;
         internal string CameraCandidateSummary;
+        internal string CameraSelectionReason;
         internal FemaleTarget Target;
         internal int TargetCount;
         internal int TargetDisplayIndex;

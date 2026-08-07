@@ -48,7 +48,7 @@ namespace AutoKiss
         public const string PluginGuid = "com.autokiss.kk";
 #endif
         public const string PluginName = "AutoKiss";
-        public const string PluginVersion = "0.1.0";
+        public const string PluginVersion = "0.1.1";
 
         // One session owns all mutable runtime state. Keeping it behind the plugin entry point
         // makes Unity lifecycle cleanup predictable when the plugin or scene is unloaded.
@@ -64,9 +64,9 @@ namespace AutoKiss
             _session = new AutoKissSession(Settings, Logger);
 
 #if KKS
-            Logger.LogInfo("AutoKiss v0.1.0 loaded for Koikatsu Sunshine.");
+            Logger.LogInfo("AutoKiss v0.1.1 loaded for Koikatsu Sunshine.");
 #else
-            Logger.LogInfo("AutoKiss v0.1.0 loaded for Koikatsu.");
+            Logger.LogInfo("AutoKiss v0.1.1 loaded for Koikatsu.");
 #endif
         }
 

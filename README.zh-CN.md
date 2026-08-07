@@ -4,7 +4,7 @@ AutoKiss 是面向 **Koikatsu（KK）** 和 **Koikatsu Sunshine（KKS）** 的 B
 
 插件负责距离检测、模式过滤、Finish 动作策略以及 AutoKiss 的运行状态机。游戏侧的接吻动作可以使用 AutoKiss 内置引擎，也可以把 SensibleH 作为可选的后备或显式提供者。
 
-> **版本：** `0.1.0`
+> **版本：** `0.1.1`
 
 English: [README.md](README.md)  
 日本語: [README.ja.md](README.ja.md)
@@ -13,14 +13,15 @@ English: [README.md](README.md)
 
 | 游戏 | 插件 DLL | 发布压缩包 |
 | --- | --- | --- |
-| Koikatsu | `KK_AutoKiss.dll` | `AutoKiss_v0.1.0_KK.zip` |
-| Koikatsu Sunshine | `KKS_AutoKiss.dll` | `AutoKiss_v0.1.0_KKS.zip` |
+| Koikatsu | `KK_AutoKiss.dll` | `AutoKiss_v0.1.1_KK.zip` |
+| Koikatsu Sunshine | `KKS_AutoKiss.dll` | `AutoKiss_v0.1.1_KKS.zip` |
 
 KK 与 KKS 使用不同的构建产物。请只安装与你的游戏对应的 DLL。
 
 ## 功能
 
 - 在普通的非 VR H 场景中，根据摄像机与嘴部的接近程度自动开始接吻。
+- 在多女性场景中，会自动跟随画面内明显更靠近摄像机的女性嘴部目标。
 - 默认使用考虑 FOV 的 Optical distance，以更好地兼容摄像机 MOD。
 - 可选地在距离判断中加入 World distance。
 - Aibu、Houshi、Sonyu 可以分别启用或禁用。
@@ -136,8 +137,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\build-all.ps1"
 输出：
 
 ```text
-dist/AutoKiss_v0.1.0_KK.zip
-dist/AutoKiss_v0.1.0_KKS.zip
+dist/AutoKiss_v0.1.1_KK.zip
+dist/AutoKiss_v0.1.1_KKS.zip
 dist/SHA256SUMS.txt
 ```
 

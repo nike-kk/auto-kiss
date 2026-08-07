@@ -12,7 +12,7 @@ Run the relevant checklist before publishing a release archive.
 ## Basic loading
 
 - Launch the target game with only the matching AutoKiss DLL.
-- Confirm `AutoKiss v0.1.0 loaded` in `BepInEx/LogOutput.log`.
+- Confirm `AutoKiss v0.1.1 loaded` in `BepInEx/LogOutput.log`.
 - Confirm the expected configuration filename.
 - Confirm that `Enabled = false` releases plugin-owned kiss and gaze state.
 
@@ -30,6 +30,34 @@ Run the relevant checklist before publishing a release archive.
 - Test with a camera mod that changes FOV.
 - Enable `UseWorldDistance` and verify the trigger metric.
 - Verify behavior with the mouth slightly outside the viewport during an active kiss.
+
+## Camera selection stability
+
+- Enter an H scene and confirm the selected camera belongs to the gameplay/H-scene hierarchy rather than `Canvas/Camera` or another UI hierarchy.
+- Start AutoKiss, move the gameplay camera far enough that the female mouth leaves the viewport, and wait longer than the camera rescan interval.
+- Confirm the selected camera remains the same gameplay camera while it is still active.
+- Return the camera to the mouth and confirm proximity can re-arm and start again without restarting the H scene.
+- Confirm the candidate list in diagnostics shows full transform paths.
+- If a camera mod genuinely activates a different gameplay `MainCamera`, confirm AutoKiss can switch to it.
+
+## Mouth anchor resolution
+
+- Confirm a normal character resolves `cf_J_MouthCavity` or `cf_J_MouthBase` when available.
+- Test a character or head mod whose `o_tang` transform is visibly displaced from the lips.
+- Confirm the diagnostics overlay does not report `o_tang` or `cf_J_Tang_*` as the mouth source.
+- Confirm proximity still starts when the visible mouth satisfies the normal viewport, angle, and distance conditions.
+- Confirm moving a tongue transform near the camera cannot by itself satisfy proximity conditions.
+- If the overlay reports `head-relative fallback`, verify the fallback tracks the animated head and does not produce obvious off-screen triggers.
+
+## Multi-partner scenes
+
+- Enter a H scene with two female characters.
+- Move the camera close to the first woman's mouth and confirm she becomes the selected proximity target.
+- Move away from the first woman and clearly closer to the second woman's mouth.
+- Confirm the selected target switches to the second woman without requiring the debug cycle shortcut.
+- Keep both mouths at nearly the same apparent distance and confirm the selection does not rapidly oscillate.
+- Repeat with `UseWorldDistance` both disabled and enabled.
+- Confirm that a target switch releases any AutoKiss-owned active kiss before re-arming against the new mouth.
 
 ## Finish policies
 

@@ -19,6 +19,8 @@ namespace AutoKiss
         internal bool MouthUsesHeadFallback;
         internal Vector3 HeadFallbackLocalOffset;
         internal string MouthSourceName;
+        internal string MouthResolution;
+        internal float MouthHeadLocalDistance;
         internal string HeadSourceName;
         internal string Identity;
 
@@ -51,15 +53,26 @@ namespace AutoKiss
         }
     }
 
-    // Resolves active female characters and stable mouth/head transforms used by proximity detection.
+    // Resolves active female characters and automatically selects the most relevant mouth target.
     internal sealed class FemaleResolver
     {
-        private static readonly string[] MouthNames =
+        // A small hysteresis prevents the selected partner from oscillating when two mouths are
+        // almost equally close to the camera. Distances are compared using the same optical/world
+        // policy that drives the AutoKiss entry condition.
+        private const float TargetSwitchHysteresisMeters = 0.03f;
+        private const float ManualCycleHoldSeconds = 2.0f;
+        private const float OutsideViewportPenalty = 100f;
+        private const float BehindCameraPenalty = 10000f;
+
+        // Mouth proximity must be based on a stable facial anchor, not a tongue object. Some
+        // character rigs or head mods can move o_tang/cf_J_Tang_* far away from the visible lips,
+        // which otherwise creates both missed detections and false-positive proximity triggers.
+        private const float MaxStableMouthHeadLocalDistance = 0.14f;
+        private static readonly Vector3 DefaultHeadMouthLocalOffset = new Vector3(0f, -0.055f, 0.085f);
+
+        private static readonly string[] StableMouthNames =
         {
-            "o_tang",
             "cf_J_MouthCavity",
-            "cf_J_Tang_01",
-            "cf_J_Tang_02",
             "cf_J_MouthBase"
         };
 
@@ -74,6 +87,7 @@ namespace AutoKiss
         private int _selectedDisplayIndex;
         private string _selectedIdentity;
         private bool _cycleRequested;
+        private float _manualSelectionHoldUntil;
 
         internal FemaleResolver(ManualLogSource log)
         {
@@ -90,6 +104,9 @@ namespace AutoKiss
             _cycleRequested = true;
         }
 
+        // Character discovery is intentionally separate from target selection. The expensive
+        // hierarchy scan runs periodically, while the already-discovered targets can be rescored
+        // every frame as the desktop camera moves between partners in a multi-character H scene.
         internal List<FemaleTarget> ResolveTargets(Camera camera)
         {
             List<FemaleTarget> targets = new List<FemaleTarget>();
@@ -135,32 +152,89 @@ namespace AutoKiss
                 }
             }
 
+            // Keep a deterministic order for diagnostics and the manual debug-cycle shortcut.
+            // Automatic selection below performs its own proximity scoring each frame.
             targets.Sort(delegate(FemaleTarget a, FemaleTarget b)
             {
-                return ScoreTarget(a, camera).CompareTo(ScoreTarget(b, camera));
+                return ScoreScreenPosition(a, camera).CompareTo(ScoreScreenPosition(b, camera));
             });
 
             return targets;
         }
 
-        internal FemaleTarget SelectTarget(List<FemaleTarget> targets)
+        // Selects the closest usable target when multiple female characters are present.
+        // The current target is retained until another target is meaningfully better, which avoids
+        // rapid A/B switching when both mouths are at almost the same apparent distance.
+        internal FemaleTarget SelectTarget(
+            List<FemaleTarget> targets,
+            Camera camera,
+            Vector3 playerMouthOffset,
+            float referenceFov,
+            bool useWorldDistance)
         {
             if (targets == null || targets.Count == 0)
             {
                 _selectedDisplayIndex = 0;
                 _selectedIdentity = null;
                 _cycleRequested = false;
+                _manualSelectionHoldUntil = 0f;
                 return null;
             }
 
-            int index = FindIdentityIndex(targets, _selectedIdentity);
-            if (index < 0)
+            int currentIndex = FindIdentityIndex(targets, _selectedIdentity);
+            int index;
+
+            if (_cycleRequested)
             {
-                index = 0;
+                // Manual cycling remains available as a debug aid. Keep the selected target briefly
+                // so the overlay can be inspected before normal automatic selection resumes.
+                index = currentIndex < 0 ? 0 : (currentIndex + 1) % targets.Count;
+                _manualSelectionHoldUntil = Time.unscaledTime + ManualCycleHoldSeconds;
             }
-            else if (_cycleRequested)
+            else if (currentIndex >= 0 && Time.unscaledTime < _manualSelectionHoldUntil)
             {
-                index = (index + 1) % targets.Count;
+                index = currentIndex;
+            }
+            else if (targets.Count == 1 || !RuntimeUtil.IsAliveAndActive(camera))
+            {
+                index = currentIndex >= 0 ? currentIndex : 0;
+            }
+            else
+            {
+                int bestIndex = FindBestProximityIndex(
+                    targets,
+                    camera,
+                    playerMouthOffset,
+                    referenceFov,
+                    useWorldDistance);
+
+                if (bestIndex < 0)
+                {
+                    index = currentIndex >= 0 ? currentIndex : 0;
+                }
+                else if (currentIndex < 0 || currentIndex == bestIndex)
+                {
+                    index = bestIndex;
+                }
+                else
+                {
+                    float currentScore = ScoreProximity(
+                        targets[currentIndex],
+                        camera,
+                        playerMouthOffset,
+                        referenceFov,
+                        useWorldDistance);
+                    float bestScore = ScoreProximity(
+                        targets[bestIndex],
+                        camera,
+                        playerMouthOffset,
+                        referenceFov,
+                        useWorldDistance);
+
+                    index = ShouldSwitchTarget(currentScore, bestScore)
+                        ? bestIndex
+                        : currentIndex;
+                }
             }
 
             _cycleRequested = false;
@@ -186,6 +260,134 @@ namespace AutoKiss
             return -1;
         }
 
+        private static int FindBestProximityIndex(
+            List<FemaleTarget> targets,
+            Camera camera,
+            Vector3 playerMouthOffset,
+            float referenceFov,
+            bool useWorldDistance)
+        {
+            int bestIndex = -1;
+            float bestScore = Single.MaxValue;
+
+            for (int i = 0; i < targets.Count; i++)
+            {
+                float score = ScoreProximity(
+                    targets[i],
+                    camera,
+                    playerMouthOffset,
+                    referenceFov,
+                    useWorldDistance);
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    bestIndex = i;
+                }
+            }
+
+            return bestIndex;
+        }
+
+        private static bool ShouldSwitchTarget(float currentScore, float bestScore)
+        {
+            if (bestScore == Single.MaxValue)
+            {
+                return false;
+            }
+
+            if (currentScore == Single.MaxValue)
+            {
+                return true;
+            }
+
+            // Large viewport/behind-camera penalties should cause an immediate switch rather than
+            // being subjected to the small distance hysteresis used for two otherwise valid targets.
+            if (currentScore >= OutsideViewportPenalty && bestScore < OutsideViewportPenalty)
+            {
+                return true;
+            }
+
+            return bestScore + TargetSwitchHysteresisMeters < currentScore;
+        }
+
+        // Scores a target using the same FOV-aware optical distance used by proximity detection.
+        // When world distance is enabled, the smaller valid world/optical value is used as in the
+        // controller. Visible targets are strongly preferred over mouths outside the viewport.
+        private static float ScoreProximity(
+            FemaleTarget target,
+            Camera camera,
+            Vector3 playerMouthOffset,
+            float referenceFov,
+            bool useWorldDistance)
+        {
+            if (target == null || !target.IsValid || !RuntimeUtil.IsAliveAndActive(camera))
+            {
+                return Single.MaxValue;
+            }
+
+            Vector3 targetMouth = target.MouthPosition;
+            Vector3 cameraToMouth = targetMouth - camera.transform.position;
+            float cameraDepth = Vector3.Dot(cameraToMouth, camera.transform.forward);
+            if (!IsUsableDistance(cameraDepth))
+            {
+                return BehindCameraPenalty;
+            }
+
+            float currentFov = Mathf.Clamp(camera.fieldOfView, 1f, 179f);
+            float reference = Mathf.Clamp(referenceFov, 1f, 179f);
+            float opticalDistance = cameraDepth *
+                Mathf.Tan(currentFov * Mathf.Deg2Rad * 0.5f) /
+                Mathf.Tan(reference * Mathf.Deg2Rad * 0.5f);
+
+            Vector3 playerMouth = camera.transform.TransformPoint(playerMouthOffset);
+            float worldDistance = Vector3.Distance(playerMouth, targetMouth);
+            float effectiveDistance = ResolveSelectionDistance(opticalDistance, worldDistance, useWorldDistance);
+            if (!IsUsableDistance(effectiveDistance))
+            {
+                return Single.MaxValue;
+            }
+
+            Vector3 viewport = camera.WorldToViewportPoint(targetMouth);
+            bool insideViewport = viewport.z > 0f &&
+                viewport.x >= 0f && viewport.x <= 1f &&
+                viewport.y >= 0f && viewport.y <= 1f;
+
+            float dx = viewport.x - 0.5f;
+            float dy = viewport.y - 0.5f;
+            float centerTieBreak = (dx * dx + dy * dy) * 0.001f;
+            float worldTieBreak = worldDistance * 0.0001f;
+            float viewportPenalty = insideViewport ? 0f : OutsideViewportPenalty;
+
+            return viewportPenalty + effectiveDistance + centerTieBreak + worldTieBreak;
+        }
+
+        private static float ResolveSelectionDistance(float opticalDistance, float worldDistance, bool useWorldDistance)
+        {
+            if (!useWorldDistance)
+            {
+                return opticalDistance;
+            }
+
+            bool opticalValid = IsUsableDistance(opticalDistance);
+            bool worldValid = IsUsableDistance(worldDistance);
+            if (opticalValid && worldValid)
+            {
+                return Mathf.Min(opticalDistance, worldDistance);
+            }
+
+            if (worldValid)
+            {
+                return worldDistance;
+            }
+
+            return opticalDistance;
+        }
+
+        private static bool IsUsableDistance(float value)
+        {
+            return value > 0f && !Single.IsNaN(value) && !Single.IsInfinity(value);
+        }
+
         private static FemaleTarget TryBuildTarget(MonoBehaviour chaControl)
         {
             Transform[] transforms;
@@ -205,11 +407,13 @@ namespace AutoKiss
                 return null;
             }
 
-            Transform mouth = FindExact(transforms, MouthNames);
-            if (mouth == null)
-            {
-                mouth = FindFuzzyMouth(transforms);
-            }
+            float mouthHeadLocalDistance;
+            string mouthResolution;
+            Transform mouth = FindStableMouthAnchor(
+                transforms,
+                head,
+                out mouthHeadLocalDistance,
+                out mouthResolution);
 
             FemaleTarget target = new FemaleTarget();
             target.ChaControl = chaControl;
@@ -224,18 +428,96 @@ namespace AutoKiss
                 target.MouthUsesHeadFallback = false;
                 target.HeadFallbackLocalOffset = Vector3.zero;
                 target.MouthSourceName = mouth.name;
+                target.MouthResolution = mouthResolution;
+                target.MouthHeadLocalDistance = mouthHeadLocalDistance;
             }
             else
             {
                 target.MouthTransform = null;
                 target.MouthUsesHeadFallback = true;
-                // Koikatsu female head local axes vary with animation; this is diagnostic-only.
-                // The overlay clearly identifies when this fallback is being used.
-                target.HeadFallbackLocalOffset = new Vector3(0f, -0.055f, 0.085f);
-                target.MouthSourceName = head.name + " + fallback(0,-0.055,0.085)";
+
+                // If no trustworthy facial mouth transform exists, derive a deterministic point
+                // from the head transform. This is preferable to accepting a displaced tongue
+                // object because every viewport/distance/angle check uses the same mouth point.
+                target.HeadFallbackLocalOffset = DefaultHeadMouthLocalOffset;
+                target.MouthSourceName = head.name + " + head-relative fallback";
+                target.MouthResolution = "head-relative fallback (no plausible stable anchor)";
+                target.MouthHeadLocalDistance = DefaultHeadMouthLocalOffset.magnitude;
             }
 
             return target;
+        }
+
+        // Resolves only stable facial mouth transforms. Tongue transforms are deliberately excluded
+        // even when their names are familiar, because their transform origins are not guaranteed to
+        // coincide with the visible lips on modded or otherwise non-standard character rigs.
+        private static Transform FindStableMouthAnchor(
+            Transform[] transforms,
+            Transform head,
+            out float headLocalDistance,
+            out string resolution)
+        {
+            headLocalDistance = 0f;
+            resolution = null;
+
+            for (int n = 0; n < StableMouthNames.Length; n++)
+            {
+                for (int i = 0; i < transforms.Length; i++)
+                {
+                    Transform candidate = transforms[i];
+                    if (candidate == null ||
+                        !String.Equals(candidate.name, StableMouthNames[n], StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    float distance;
+                    if (IsPlausibleStableMouthAnchor(candidate, head, out distance))
+                    {
+                        headLocalDistance = distance;
+                        resolution = "exact stable mouth anchor";
+                        return candidate;
+                    }
+                }
+            }
+
+            // Unknown mouth-like transforms are intentionally not guessed here. Falling back to a
+            // deterministic head-relative point is safer than treating an arbitrary facial control
+            // or a mod-added transform as a physical lip position.
+            return null;
+        }
+
+        private static bool IsPlausibleStableMouthAnchor(
+            Transform candidate,
+            Transform head,
+            out float headLocalDistance)
+        {
+            headLocalDistance = 0f;
+            if (candidate == null || head == null)
+            {
+                return false;
+            }
+
+            Vector3 localPosition;
+            try
+            {
+                // Head-local space normalizes character/world rotation and naturally accounts for
+                // transform scaling. It is therefore a better sanity check than a fixed world-space
+                // distance threshold for characters with different body/head scales.
+                localPosition = head.InverseTransformPoint(candidate.position);
+            }
+            catch
+            {
+                return false;
+            }
+
+            headLocalDistance = localPosition.magnitude;
+            if (Single.IsNaN(headLocalDistance) || Single.IsInfinity(headLocalDistance))
+            {
+                return false;
+            }
+
+            return headLocalDistance <= MaxStableMouthHeadLocalDistance;
         }
 
         private static Transform FindExact(Transform[] transforms, string[] names)
@@ -255,28 +537,9 @@ namespace AutoKiss
             return null;
         }
 
-        private static Transform FindFuzzyMouth(Transform[] transforms)
-        {
-            for (int i = 0; i < transforms.Length; i++)
-            {
-                Transform transform = transforms[i];
-                if (transform == null)
-                {
-                    continue;
-                }
-
-                string lower = transform.name.ToLowerInvariant();
-                if (lower.StartsWith("cf_", StringComparison.Ordinal) &&
-                    (lower.Contains("mouth") || lower.Contains("tang")))
-                {
-                    return transform;
-                }
-            }
-
-            return null;
-        }
-
-        private static float ScoreTarget(FemaleTarget target, Camera camera)
+        // This score is used only to keep the discovered list deterministic for diagnostics and
+        // manual cycling. Runtime automatic target selection uses ScoreProximity instead.
+        private static float ScoreScreenPosition(FemaleTarget target, Camera camera)
         {
             if (target == null || !target.IsValid)
             {
@@ -289,8 +552,10 @@ namespace AutoKiss
                 float dx = viewport.x - 0.5f;
                 float dy = viewport.y - 0.5f;
                 float centerDistance = dx * dx + dy * dy;
-                float behindPenalty = viewport.z <= 0f ? 10000f : 0f;
-                float outsidePenalty = viewport.x < 0f || viewport.x > 1f || viewport.y < 0f || viewport.y > 1f ? 100f : 0f;
+                float behindPenalty = viewport.z <= 0f ? BehindCameraPenalty : 0f;
+                float outsidePenalty = viewport.x < 0f || viewport.x > 1f || viewport.y < 0f || viewport.y > 1f
+                    ? OutsideViewportPenalty
+                    : 0f;
                 return behindPenalty + outsidePenalty + centerDistance + Mathf.Max(0f, viewport.z) * 0.0001f;
             }
 

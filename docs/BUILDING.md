@@ -86,8 +86,8 @@ Explicit roots can be supplied with `-KKGameRoot` and `-KKSGameRoot`.
 ## Output
 
 ```text
-dist/AutoKiss_v0.1.0_KK.zip
-dist/AutoKiss_v0.1.0_KKS.zip
+dist/AutoKiss_v0.1.1_KK.zip
+dist/AutoKiss_v0.1.1_KKS.zip
 dist/SHA256SUMS.txt
 ```
 
