@@ -1,0 +1,41 @@
+# IDE and user-specific files
+.vs/
+.idea/
+*.user
+*.suo
+*.userprefs
+
+# Build output
+**/bin/
+**/obj/
+dist/*
+!dist/.gitkeep
+*.pdb
+*.mdb
+
+# Local development material
+.dependencies/
+lib/
+refs/
+.local/
+.local-refs/
+
+# Runtime-generated files
+/BepInEx/
+*.cfg
+*.log
+
+# Local runtime/reference directories
+/Koikatu_Data/
+/Koikatsu Party_Data/
+/KoikatsuSunshine_Data/
+
+# Binary files
+*.dll
+
+# Miscellaneous
+TestResults/
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db

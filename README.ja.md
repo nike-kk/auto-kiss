@@ -1,0 +1,160 @@
+# AutoKiss
+
+AutoKissは、**コイカツ（KK）**および**コイカツ！サンシャイン（KKS）**向けのBepInEx 5プラグインです。通常の非VR Hシーンで、使用中のカメラが女性キャラクターの口元へ近づくと、ゲームのキス処理を開始します。
+
+接近判定、モード判定、Finishアクションのポリシー、AutoKissの状態機械はこのプラグインが管理します。ゲーム側のキス実行にはAutoKiss内蔵エンジンを使用し、必要に応じてSensibleHをフォールバックまたは明示的なプロバイダーとして利用できます。
+
+> **バージョン：** `0.1.0`
+
+English: [README.md](README.md)  
+简体中文: [README.zh-CN.md](README.zh-CN.md)
+
+## 対応ゲーム
+
+| ゲーム | DLL | リリースZIP |
+| --- | --- | --- |
+| コイカツ | `KK_AutoKiss.dll` | `AutoKiss_v0.1.0_KK.zip` |
+| コイカツ！サンシャイン | `KKS_AutoKiss.dll` | `AutoKiss_v0.1.0_KKS.zip` |
+
+KK版とKKS版は別ビルドです。対象ゲームに対応するDLLだけを導入してください。
+
+## 主な機能
+
+- 通常の非VR Hシーンで、カメラと口元の接近からキスを開始
+- カメラMODを考慮したFOVベースのOptical distance
+- 任意でWorld distanceを併用
+- Aibu・Houshi・Sonyuごとの有効／無効設定
+- AutoKiss中のFinishアクションを4ポリシーから選択
+- 体位変更後も開始条件内ならAutoKissを維持または即時復帰
+- Aibuで中断した愛撫項目の復元
+- SensibleHとのキスエンジン・視線制御の調停
+- AutoKissが視線を所有する場合の首・視線・瞬き・目の開き補助
+- 任意のデバッグログと診断オーバーレイ
+
+AutoKissは、舌アニメーション、FrenchKiss強制、口ブレンドシェイプ、唾液表現を実装しません。
+
+## 必要環境
+
+### 実行
+
+- コイカツまたはコイカツ！サンシャイン
+- BepInEx 5
+
+### ソースからのビルド
+
+- Windows
+- Visual StudioまたはVisual Studio Build ToolsとMSBuild
+- KK：.NET Framework 3.5 Targeting Pack
+- KKS：.NET Framework 4.6 Targeting Pack
+- 対象ゲームとBepInExの参照DLL
+
+[docs/BUILDING.md](docs/BUILDING.md)に記載したビルド用参照DLLを用意してからコンパイルしてください。ローカルの参照ファイルは、Gitで無視される`.dependencies/`に配置できます。
+
+## 導入
+
+対象ゲーム用のZIPをゲームルートへ展開します。
+
+```text
+BepInEx/plugins/AutoKiss/KK_AutoKiss.dll
+```
+
+または、
+
+```text
+BepInEx/plugins/AutoKiss/KKS_AutoKiss.dll
+```
+
+初回起動時に次の設定ファイルが生成されます。
+
+```text
+KK:  BepInEx/config/com.autokiss.kk.cfg
+KKS: BepInEx/config/com.autokiss.kks.cfg
+```
+
+## 既定動作
+
+- プラグイン全体：有効
+- 距離によるAutoKiss：有効
+- Aibu：有効
+- Houshi：無効
+- Sonyu：有効
+- 開始距離：`0.20 m`
+- 終了距離：`0.40 m`
+- World distance：無効
+- KissEngineProvider：`Auto`
+- GazeProvider：`Auto`
+- Debug mode：無効
+- 診断オーバーレイ：無効
+- ショートカット：すべて`Not Set`
+
+`KissEngineProvider = Auto`では、まずAutoKiss内蔵エンジンを使用し、そのゲーム側キス開始経路で開始できない場合だけSensibleHをフォールバック候補にします。
+
+## 設定
+
+設定項目は機能上の順序に沿って整理されています。
+
+1. General
+2. Modes
+3. Distance
+4. Detection
+5. Finish actions
+6. Aibu recovery
+7. Gaze and eyes
+8. Compatibility
+9. Shortcuts
+10. Debug
+
+デバッグ専用設定は`DebugMode`を有効にした場合だけ表示します。詳細は[docs/CONFIGURATION.md](docs/CONFIGURATION.md)を参照してください。
+
+## ビルド
+
+```cmd
+build.cmd
+```
+
+`build.cmd`を実行すると、KK／KKSのどちらをビルドするか、ローカルの`.dependencies/`を使用するか、使用しない場合はどの参照ルートを使用するかを順に確認します。
+
+PowerShellから直接実行することもできます。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\build.ps1" -Target KK
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\build.ps1" -Target KKS
+```
+
+KK・KKSの両方をビルド：
+
+```cmd
+build-all.cmd
+```
+
+生成物：
+
+```text
+dist/AutoKiss_v0.1.0_KK.zip
+dist/AutoKiss_v0.1.0_KKS.zip
+dist/SHA256SUMS.txt
+```
+
+参照DLLの構成は[docs/BUILDING.md](docs/BUILDING.md)を参照してください。
+
+## SensibleH・CyuNoVRとの関係
+
+- SensibleHは、任意のキスエンジンおよび視線プロバイダーとして使用できます。
+- SensibleHが`Disable`、または非VRで`VrOnly`の場合は非稼働として扱います。
+- CyuNoVRは診断と外部プラグイン競合情報のためにのみ確認します。
+- AutoKissは外部プラグインの設定を自動変更しません。
+
+詳細は[docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)を参照してください。
+
+## ドキュメント
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Building](docs/BUILDING.md)
+- [Configuration](docs/CONFIGURATION.md)
+- [Compatibility](docs/COMPATIBILITY.md)
+- [Testing](docs/TESTING.md)
+- [Release procedure](RELEASING.md)
+
+## ライセンス
+
+AutoKissのソースコードは[MIT License](LICENSE)で公開します。

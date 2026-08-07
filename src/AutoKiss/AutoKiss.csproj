@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildToolsPath)\Microsoft.Common.props" Condition="Exists('$(MSBuildToolsPath)\Microsoft.Common.props')" />
+
+  <!-- Shared project metadata. GameTarget selects framework, constants, assembly name, and references. -->
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <ProjectGuid>{6A467E9E-FF8B-444B-A1E3-E9D2822C9C55}</ProjectGuid>
+    <OutputType>Library</OutputType>
+    <RootNamespace>AutoKiss</RootNamespace>
+    <GameTarget Condition=" '$(GameTarget)' == '' ">KK</GameTarget>
+    <TargetFrameworkVersion Condition=" '$(GameTarget)' == 'KK' ">v3.5</TargetFrameworkVersion>
+    <TargetFrameworkVersion Condition=" '$(GameTarget)' == 'KKS' ">v4.6</TargetFrameworkVersion>
+    <FileAlignment>512</FileAlignment>
+    <LangVersion>7.3</LangVersion>
+    <GameDataDir Condition=" '$(GameDataDir)' == '' and '$(GameTarget)' == 'KK' ">Koikatu_Data</GameDataDir>
+    <GameDataDir Condition=" '$(GameDataDir)' == '' and '$(GameTarget)' == 'KKS' ">KoikatsuSunshine_Data</GameDataDir>
+    <AssemblyName Condition=" '$(GameTarget)' == 'KK' ">KK_AutoKiss</AssemblyName>
+    <AssemblyName Condition=" '$(GameTarget)' == 'KKS' ">KKS_AutoKiss</AssemblyName>
+    <DefineConstants>TRACE;$(GameTarget)</DefineConstants>
+  </PropertyGroup>
+
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <OutputPath>bin\$(GameTarget)\Debug\</OutputPath>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
+    <DebugType>pdbonly</DebugType>
+    <Optimize>true</Optimize>
+    <OutputPath>bin\$(GameTarget)\Release\</OutputPath>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+
+  <!-- BepInEx and Harmony are resolved from the selected local reference root. -->
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="BepInEx">
+      <HintPath>$(GameRoot)\BepInEx\core\BepInEx.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(GameRoot)\BepInEx\core\0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- KK uses the monolithic UnityEngine assembly shipped with its Unity version. -->
+  <ItemGroup Condition=" '$(GameTarget)' == 'KK' ">
+    <Reference Include="UnityEngine">
+      <HintPath>$(GameRoot)\$(GameDataDir)\Managed\UnityEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- KKS uses Unity's split module assemblies, so every referenced module is listed explicitly. -->
+  <ItemGroup Condition=" '$(GameTarget)' == 'KKS' ">
+    <Reference Include="UnityEngine">
+      <HintPath>$(GameRoot)\$(GameDataDir)\Managed\UnityEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(GameRoot)\$(GameDataDir)\Managed\UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.AnimationModule">
+      <HintPath>$(GameRoot)\$(GameDataDir)\Managed\UnityEngine.AnimationModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.IMGUIModule">
+      <HintPath>$(GameRoot)\$(GameDataDir)\Managed\UnityEngine.IMGUIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.InputLegacyModule">
+      <HintPath>$(GameRoot)\$(GameDataDir)\Managed\UnityEngine.InputLegacyModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.TextRenderingModule">
+      <HintPath>$(GameRoot)\$(GameDataDir)\Managed\UnityEngine.TextRenderingModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- Explicit compile items are used because this project targets the game-specific .NET Framework versions. -->
+  <ItemGroup>
+    <Compile Include="Plugin.cs" />
+    <Compile Include="Runtime\AutoKissSession.cs" />
+    <Compile Include="Runtime\HSceneDetector.cs" />
+    <Compile Include="Runtime\FemaleResolver.cs" />
+    <Compile Include="Runtime\DesktopCameraResolver.cs" />
+    <Compile Include="Runtime\RuntimeUtil.cs" />
+    <Compile Include="Runtime\ReflectionAccess.cs" />
+    <Compile Include="Runtime\KissPatchGate.cs" />
+    <Compile Include="Runtime\HarmonyPatchCompat.cs" />
+    <Compile Include="Runtime\FinishAnimationPatchGate.cs" />
+    <Compile Include="Runtime\KissRuntimeState.cs" />
+    <Compile Include="Runtime\CompatibilityState.cs" />
+    <Compile Include="Runtime\CompatibilityManager.cs" />
+    <Compile Include="Runtime\VisualEnhancementState.cs" />
+    <Compile Include="Runtime\VisualEnhancementDriver.cs" />
+    <Compile Include="Runtime\StandardKissBridge.cs" />
+    <Compile Include="Runtime\ProximityKissController.cs" />
+    <Compile Include="Diagnostics\DiagnosticSample.cs" />
+    <Compile Include="Diagnostics\ProximityCalculator.cs" />
+    <Compile Include="Diagnostics\DiagnosticState.cs" />
+    <Compile Include="Diagnostics\DiagnosticFormatter.cs" />
+    <Compile Include="Diagnostics\DebugOverlay.cs" />
+    <Compile Include="Properties\AssemblyInfo.cs" />
+  </ItemGroup>
+
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+
+  <!-- Fail early when the selected reference environment is incomplete. -->
+  <Target Name="CheckGameRoot" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition=" '$(GameRoot)' == '' " Text="GameRoot is required as a reference root." />
+    <Error Condition=" !Exists('$(GameRoot)\BepInEx\core\BepInEx.dll') " Text="BepInEx.dll was not found below GameRoot. Check the reference root." />
+    <Error Condition=" !Exists('$(GameRoot)\BepInEx\core\0Harmony.dll') " Text="0Harmony.dll was not found below GameRoot/BepInEx/core. AutoKiss requires the Harmony library bundled with BepInEx." />
+    <Error Condition=" '$(GameTarget)' == 'KK' and !Exists('$(GameRoot)\$(GameDataDir)\Managed\UnityEngine.dll') " Text="KK UnityEngine.dll was not found below GameRoot/GameDataDir." />
+    <Error Condition=" '$(GameTarget)' == 'KKS' and !Exists('$(GameRoot)\$(GameDataDir)\Managed\UnityEngine.CoreModule.dll') " Text="KKS UnityEngine.CoreModule.dll was not found below GameRoot/GameDataDir." />
+    <Error Condition=" '$(GameTarget)' == 'KKS' and !Exists('$(GameRoot)\$(GameDataDir)\Managed\UnityEngine.AnimationModule.dll') " Text="KKS UnityEngine.AnimationModule.dll was not found below GameRoot/GameDataDir. Animator requires this module." />
+    <Error Condition=" '$(GameTarget)' == 'KKS' and !Exists('$(GameRoot)\$(GameDataDir)\Managed\UnityEngine.IMGUIModule.dll') " Text="KKS UnityEngine.IMGUIModule.dll was not found below GameRoot/GameDataDir." />
+    <Error Condition=" '$(GameTarget)' == 'KKS' and !Exists('$(GameRoot)\$(GameDataDir)\Managed\UnityEngine.InputLegacyModule.dll') " Text="KKS UnityEngine.InputLegacyModule.dll was not found below GameRoot/GameDataDir." />
+    <Error Condition=" '$(GameTarget)' == 'KKS' and !Exists('$(GameRoot)\$(GameDataDir)\Managed\UnityEngine.TextRenderingModule.dll') " Text="KKS UnityEngine.TextRenderingModule.dll was not found below GameRoot/GameDataDir." />
+  </Target>
+</Project>

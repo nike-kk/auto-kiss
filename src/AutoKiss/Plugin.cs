@@ -1,0 +1,443 @@
+// AutoKiss source file: Plugin.cs
+// Purpose: Defines the BepInEx entry point, public configuration enums, and the complete user-facing configuration surface.
+// Notes: User-visible defaults and setting order are centralized here to keep configuration behavior predictable.
+
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using BepInEx;
+using BepInEx.Configuration;
+using BepInEx.Logging;
+using UnityEngine;
+
+namespace AutoKiss
+{
+    // Determines how a game finish action interacts with an automatic kiss.
+    internal enum FinishDuringAutoKissBehavior
+    {
+        AllowFinishAndStopKiss = 0,
+        SuppressFinishAndKeepKiss = 1,
+        AllowFinishAndKeepKiss = 2,
+        RandomPerFinish = 3
+    }
+
+    // Selects the component that performs the actual game-side kiss action.
+    // Proximity detection and the AutoKiss state machine always remain owned by this plugin.
+    internal enum KissEngineProviderPreference
+    {
+        Auto = 0,
+        AutoKiss = 1,
+        SensibleH = 2
+    }
+
+    // Selects the component that owns neck, gaze, blink, and eye-openness changes.
+    internal enum GazeProviderPreference
+    {
+        Auto = 0,
+        AutoKiss = 1,
+        SensibleH = 2
+    }
+
+    // BepInEx entry point. The component forwards Unity lifecycle events to a single AutoKissSession.
+    [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
+    public sealed class Plugin : BaseUnityPlugin
+    {
+#if KKS
+        public const string PluginGuid = "com.autokiss.kks";
+#else
+        public const string PluginGuid = "com.autokiss.kk";
+#endif
+        public const string PluginName = "AutoKiss";
+        public const string PluginVersion = "0.1.0";
+
+        // One session owns all mutable runtime state. Keeping it behind the plugin entry point
+        // makes Unity lifecycle cleanup predictable when the plugin or scene is unloaded.
+        private AutoKissSession _session;
+
+        internal static ManualLogSource LogSource { get; private set; }
+        internal static PluginConfig Settings { get; private set; }
+
+        private void Awake()
+        {
+            LogSource = Logger;
+            Settings = new PluginConfig(Config, Logger);
+            _session = new AutoKissSession(Settings, Logger);
+
+#if KKS
+            Logger.LogInfo("AutoKiss v0.1.0 loaded for Koikatsu Sunshine.");
+#else
+            Logger.LogInfo("AutoKiss v0.1.0 loaded for Koikatsu.");
+#endif
+        }
+
+        private void Update()
+        {
+            if (_session != null)
+            {
+                _session.Tick(Time.unscaledDeltaTime);
+            }
+        }
+
+        private void LateUpdate()
+        {
+            if (_session != null)
+            {
+                _session.LateTick(Time.unscaledDeltaTime);
+            }
+        }
+
+        private void OnGUI()
+        {
+            if (_session != null)
+            {
+                _session.DrawOverlay();
+            }
+        }
+
+        private void OnDestroy()
+        {
+            if (_session != null)
+            {
+                _session.Dispose();
+                _session = null;
+            }
+        }
+    }
+
+    // Defines the complete public configuration surface. Sections are numbered so that
+    // Configuration Manager presents settings in the same order as the runtime workflow.
+    internal sealed class PluginConfig
+    {
+        private const string GeneralSection = "01 - General";
+        private const string ModesSection = "02 - Modes";
+        private const string DistanceSection = "03 - Distance";
+        private const string DetectionSection = "04 - Detection";
+        private const string FinishSection = "05 - Finish actions";
+        private const string AibuSection = "06 - Aibu recovery";
+        private const string GazeSection = "07 - Gaze and eyes";
+        private const string CompatibilitySection = "08 - Compatibility";
+        private const string ShortcutsSection = "09 - Shortcuts";
+        private const string DebugSection = "10 - Debug";
+
+        private readonly ManualLogSource _log;
+        private readonly List<ConfigurationManagerAttributes> _debugAttributes = new List<ConfigurationManagerAttributes>();
+
+        internal readonly ConfigEntry<bool> Enabled;
+        internal readonly ConfigEntry<bool> AutoKissEnabled;
+        internal readonly ConfigEntry<bool> DebugMode;
+
+        internal readonly ConfigEntry<bool> EnableInAibu;
+        internal readonly ConfigEntry<bool> EnableInHoushi;
+        internal readonly ConfigEntry<bool> EnableInSonyu;
+
+        internal readonly ConfigEntry<bool> UseWorldDistance;
+        internal readonly ConfigEntry<float> StartDistance;
+        internal readonly ConfigEntry<float> EndDistance;
+        internal readonly ConfigEntry<float> ReferenceFov;
+
+        internal readonly ConfigEntry<float> MinimumCameraDepth;
+        internal readonly ConfigEntry<float> EnterHoldSeconds;
+        internal readonly ConfigEntry<float> ExitGraceSeconds;
+        internal readonly ConfigEntry<float> CooldownSeconds;
+        internal readonly ConfigEntry<float> ViewportMarginX;
+        internal readonly ConfigEntry<float> ViewportMarginY;
+        internal readonly ConfigEntry<float> ActiveViewportOverscanX;
+        internal readonly ConfigEntry<float> ActiveViewportOverscanY;
+        internal readonly ConfigEntry<float> EnterLookAngle;
+        internal readonly ConfigEntry<float> EnterFaceAngle;
+        internal readonly ConfigEntry<float> ExitLookAngle;
+        internal readonly ConfigEntry<float> ExitFaceAngle;
+        internal readonly ConfigEntry<bool> ContinueAcrossPositionChanges;
+
+        internal readonly ConfigEntry<FinishDuringAutoKissBehavior> FinishDuringAutoKiss;
+        internal readonly ConfigEntry<float> FinishRequestConfirmSeconds;
+        internal readonly ConfigEntry<float> FinishReturnStableSeconds;
+
+        internal readonly ConfigEntry<bool> RestoreAibuContext;
+        internal readonly ConfigEntry<bool> RestartAibuItem;
+        internal readonly ConfigEntry<bool> BlockExistingMouthAction;
+        internal readonly ConfigEntry<float> AibuRestoreDelaySeconds;
+
+        internal readonly ConfigEntry<bool> EnhancementsEnabled;
+        internal readonly ConfigEntry<bool> EnableNeckLook;
+        internal readonly ConfigEntry<float> NeckTargetYOffset;
+        internal readonly ConfigEntry<float> NeckTargetForwardOffset;
+        internal readonly ConfigEntry<bool> EnableEyeLook;
+        internal readonly ConfigEntry<float> EyeTargetHorizontalRange;
+        internal readonly ConfigEntry<float> EyeTargetVerticalRange;
+        internal readonly ConfigEntry<float> EyeTargetForwardOffset;
+        internal readonly ConfigEntry<bool> ControlEyeOpenness;
+        internal readonly ConfigEntry<float> EyeOpenness;
+        internal readonly ConfigEntry<float> EnhancementEngageSeconds;
+
+        internal readonly ConfigEntry<KissEngineProviderPreference> KissEngineProvider;
+        internal readonly ConfigEntry<GazeProviderPreference> GazeProvider;
+
+        internal readonly ConfigEntry<KeyboardShortcut> ToggleAutoKissKey;
+        internal readonly ConfigEntry<KeyboardShortcut> ToggleOverlayKey;
+        internal readonly ConfigEntry<KeyboardShortcut> CycleTargetKey;
+        internal readonly ConfigEntry<KeyboardShortcut> ManualKissKey;
+
+        internal readonly ConfigEntry<bool> Overlay;
+        internal readonly ConfigEntry<bool> LogSamples;
+        internal readonly ConfigEntry<float> LogIntervalSeconds;
+        internal readonly ConfigEntry<float> ScanIntervalSeconds;
+        internal readonly ConfigEntry<float> CameraRescanIntervalSeconds;
+        internal readonly ConfigEntry<float> ActionBridgeRescanSeconds;
+        internal readonly ConfigEntry<float> CompatibilityScanSeconds;
+        internal readonly ConfigEntry<float> MouthOffsetX;
+        internal readonly ConfigEntry<float> MouthOffsetY;
+        internal readonly ConfigEntry<float> MouthOffsetZ;
+
+        internal PluginConfig(ConfigFile config, ManualLogSource log)
+        {
+            _log = log;
+
+            // General switches are evaluated before any scene-specific work.
+            Enabled = Bind(config, GeneralSection, "Enabled", true,
+                "Master switch for the plugin. Turning this off immediately releases any kiss action owned by AutoKiss.", 1000);
+            AutoKissEnabled = Bind(config, GeneralSection, "AutoKissEnabled", true,
+                "Enable proximity-triggered kissing while the plugin itself remains loaded.", 990);
+            DebugMode = Bind(config, GeneralSection, "DebugMode", false,
+                "Expose diagnostic settings and tools. Reopen Configuration Manager after changing this value; a restart may be required by some Configuration Manager versions.", 980);
+
+            // Mode filters prevent the proximity state machine from entering unsupported H modes.
+            EnableInAibu = Bind(config, ModesSection, "EnableInAibu", true,
+                "Allow proximity-triggered kissing in Aibu mode.", 900);
+            EnableInHoushi = Bind(config, ModesSection, "EnableInHoushi", false,
+                "Allow proximity-triggered kissing in Houshi modes. Disabled by default.", 890);
+            EnableInSonyu = Bind(config, ModesSection, "EnableInSonyu", true,
+                "Allow proximity-triggered kissing in Sonyu modes.", 880);
+
+            // Distance settings define the physical/optical envelope. Optical distance is the
+            // default because camera mods commonly change FOV without moving the Camera transform.
+            UseWorldDistance = Bind(config, DistanceSection, "UseWorldDistance", false,
+                "Include world-space distance in proximity decisions. When enabled, entry and continuation use the smaller of world and optical distance.", 800);
+            StartDistance = Bind(config, DistanceSection, "StartDistance", 0.20f,
+                "Maximum trigger distance that may begin a kiss, in metres.", 790, false, new AcceptableValueRange<float>(0.01f, 3.00f));
+            EndDistance = Bind(config, DistanceSection, "EndDistance", 0.40f,
+                "Distance threshold for ending a kiss, in metres. Normally keep this above StartDistance.", 780, false, new AcceptableValueRange<float>(0.01f, 5.00f));
+            ReferenceFov = Bind(config, DistanceSection, "ReferenceFov", 60.0f,
+                "Reference vertical field of view used to calculate optical distance.", 770, false, new AcceptableValueRange<float>(1.0f, 179.0f));
+
+            // Detection settings add temporal, viewport, and angular guards around raw distance.
+            MinimumCameraDepth = Bind(config, DetectionSection, "MinimumCameraDepth", 0.08f,
+                "Require the mouth target to remain this far in front of the active camera.", 700, false, new AcceptableValueRange<float>(0.0f, 2.0f));
+            EnterHoldSeconds = Bind(config, DetectionSection, "EnterHoldSeconds", 0.25f,
+                "Time for which every entry condition must remain true before the first kiss begins.", 690, false, new AcceptableValueRange<float>(0.0f, 5.0f));
+            ExitGraceSeconds = Bind(config, DetectionSection, "ExitGraceSeconds", 0.15f,
+                "Time for which an exit condition must remain true before the kiss ends.", 680, false, new AcceptableValueRange<float>(0.0f, 5.0f));
+            CooldownSeconds = Bind(config, DetectionSection, "CooldownSeconds", 0.35f,
+                "Cleanup delay after a stop before normal entry detection resumes.", 670, false, new AcceptableValueRange<float>(0.0f, 10.0f));
+            ContinueAcrossPositionChanges = Bind(config, DetectionSection, "ContinueAcrossPositionChanges", true,
+                "Keep or immediately restore AutoKiss after a position change when the mouth still satisfies the start envelope.", 660);
+            ViewportMarginX = Bind(config, DetectionSection, "ViewportMarginX", 0.15f,
+                "Horizontal fraction excluded from each edge of the entry area.", 650, false, new AcceptableValueRange<float>(0.0f, 0.49f));
+            ViewportMarginY = Bind(config, DetectionSection, "ViewportMarginY", 0.08f,
+                "Vertical fraction excluded from each edge of the entry area.", 640, false, new AcceptableValueRange<float>(0.0f, 0.49f));
+            ActiveViewportOverscanX = Bind(config, DetectionSection, "ActiveViewportOverscanX", 0.20f,
+                "While kissing, allow the mouth this fraction beyond the left or right edge.", 630, false, new AcceptableValueRange<float>(0.0f, 2.0f));
+            ActiveViewportOverscanY = Bind(config, DetectionSection, "ActiveViewportOverscanY", 0.25f,
+                "While kissing, allow the mouth this fraction beyond the top or bottom edge.", 620, false, new AcceptableValueRange<float>(0.0f, 2.0f));
+            EnterLookAngle = Bind(config, DetectionSection, "EnterLookAngle", 25.0f,
+                "Maximum angle between camera forward and the mouth at entry.", 610, false, new AcceptableValueRange<float>(0.0f, 180.0f));
+            EnterFaceAngle = Bind(config, DetectionSection, "EnterFaceAngle", 55.0f,
+                "Maximum front-of-face angle at entry.", 600, false, new AcceptableValueRange<float>(0.0f, 180.0f));
+            ExitLookAngle = Bind(config, DetectionSection, "ExitLookAngle", 45.0f,
+                "Look-angle limit while a plugin-started kiss remains active.", 590, false, new AcceptableValueRange<float>(0.0f, 180.0f));
+            ExitFaceAngle = Bind(config, DetectionSection, "ExitFaceAngle", 85.0f,
+                "Front-of-face angle limit while a plugin-started kiss remains active.", 580, false, new AcceptableValueRange<float>(0.0f, 180.0f));
+
+            // Finish policy is separate from proximity so users can choose how game finish
+            // transitions interact with a currently active automatic kiss.
+            FinishDuringAutoKiss = Bind(config, FinishSection, "FinishDuringAutoKiss",
+                FinishDuringAutoKissBehavior.AllowFinishAndStopKiss,
+                "Choose how OLoop, sameW, sameS, inside, outside, and orgW interact with AutoKiss. RandomPerFinish selects one of the other three policies for each finish sequence.", 500);
+            FinishRequestConfirmSeconds = Bind(config, FinishSection, "FinishRequestConfirmSeconds", 1.00f,
+                "Cancel an unconfirmed finish edge after this time when no finish animation or Houshi rePlay follows.", 490, false, new AcceptableValueRange<float>(0.0f, 10.0f));
+            FinishReturnStableSeconds = Bind(config, FinishSection, "FinishReturnStableSeconds", 0.20f,
+                "Time for which the normal post-finish animation must be stable before AutoKiss is unblocked.", 480, false, new AcceptableValueRange<float>(0.0f, 5.0f));
+
+            // Aibu recovery is conservative: only a captured item from the same context is restored.
+            RestoreAibuContext = Bind(config, AibuSection, "RestoreAibuContext", true,
+                "Capture the previous Aibu item and restore it after an AutoKiss action ends.", 400);
+            RestartAibuItem = Bind(config, AibuSection, "RestartAibuItem", true,
+                "Restart the captured Aibu item when the relevant HandCtrl method is available.", 390);
+            BlockExistingMouthAction = Bind(config, AibuSection, "BlockExistingMouthAction", true,
+                "Do not start AutoKiss while another mouth action is already selected.", 380);
+            AibuRestoreDelaySeconds = Bind(config, AibuSection, "RestoreDelaySeconds", 0.12f,
+                "Delay after vanilla kiss cleanup before restoring the previous Aibu item.", 370, false, new AcceptableValueRange<float>(0.0f, 5.0f));
+
+            // Visual enhancements never include tongue or mouth-shape animation. They operate only
+            // when CompatibilityManager grants AutoKiss ownership of the gaze domain.
+            EnhancementsEnabled = Bind(config, GazeSection, "Enabled", true,
+                "Enable AutoKiss neck, gaze, blink, and eye-openness adjustments when AutoKiss owns gaze control.", 300);
+            EnableNeckLook = Bind(config, GazeSection, "EnableNeckLook", true,
+                "Aim the female neck look controller toward a target near the active camera.", 290);
+            NeckTargetYOffset = Bind(config, GazeSection, "NeckTargetYOffset", 0.15f,
+                "Vertical offset of the neck target from the camera, in metres.", 280, false, new AcceptableValueRange<float>(-2.0f, 2.0f));
+            NeckTargetForwardOffset = Bind(config, GazeSection, "NeckTargetForwardOffset", -0.35f,
+                "Forward-axis offset of the neck target from the camera, in metres.", 270, false, new AcceptableValueRange<float>(-3.0f, 3.0f));
+            EnableEyeLook = Bind(config, GazeSection, "EnableEyeLook", true,
+                "Aim the female eye look controller near the active camera.", 260);
+            EyeTargetHorizontalRange = Bind(config, GazeSection, "EyeTargetHorizontalRange", 0.035f,
+                "Horizontal movement range of the eye target, in metres.", 250, false, new AcceptableValueRange<float>(0.0f, 1.0f));
+            EyeTargetVerticalRange = Bind(config, GazeSection, "EyeTargetVerticalRange", 0.020f,
+                "Vertical movement range of the eye target, in metres.", 240, false, new AcceptableValueRange<float>(0.0f, 1.0f));
+            EyeTargetForwardOffset = Bind(config, GazeSection, "EyeTargetForwardOffset", 0.0f,
+                "Forward-axis offset of the eye target from the camera, in metres.", 230, false, new AcceptableValueRange<float>(-2.0f, 2.0f));
+            ControlEyeOpenness = Bind(config, GazeSection, "ControlEyeOpenness", true,
+                "Disable blinking and cap eye and eyebrow openness while AutoKiss owns gaze control.", 220);
+            EyeOpenness = Bind(config, GazeSection, "EyeOpenness", 0.35f,
+                "Maximum eye and eyebrow openness while kissing, from 0 to 1.", 210, false, new AcceptableValueRange<float>(0.0f, 1.0f));
+            EnhancementEngageSeconds = Bind(config, GazeSection, "EngageSeconds", 0.30f,
+                "Time used to blend gaze and eye controls in after a kiss begins.", 200, false, new AcceptableValueRange<float>(0.0f, 5.0f));
+
+            // Provider settings control ownership, not proximity policy. Auto keeps the built-in
+            // engine primary and allows SensibleH only as a runtime fallback.
+            KissEngineProvider = Bind(config, CompatibilitySection, "KissEngineProvider",
+                KissEngineProviderPreference.Auto,
+                "Select the game-side kiss engine. Auto tries the built-in AutoKiss engine first and permits SensibleH only as a runtime fallback. Explicit providers fall back safely when unavailable.", 100);
+            GazeProvider = Bind(config, CompatibilitySection, "GazeProvider", GazeProviderPreference.Auto,
+                "Auto yields gaze ownership to operational SensibleH when its EyeNeck control is enabled; otherwise AutoKiss owns gaze. Explicit providers fall back safely when unavailable.", 90);
+
+            // Shortcuts are intentionally unassigned so the plugin does not capture keys by default.
+            ToggleAutoKissKey = Bind(config, ShortcutsSection, "ToggleAutoKissKey",
+                new KeyboardShortcut(KeyCode.None), "Toggle proximity-triggered kissing at runtime.", 50);
+            ToggleOverlayKey = Bind(config, ShortcutsSection, "ToggleOverlayKey",
+                new KeyboardShortcut(KeyCode.None), "Toggle the diagnostic overlay. Available only in Debug Mode.", 40, true);
+            CycleTargetKey = Bind(config, ShortcutsSection, "CycleTargetKey",
+                new KeyboardShortcut(KeyCode.None), "Cycle the selected female target when more than one is present. Available only in Debug Mode.", 30, true);
+            ManualKissKey = Bind(config, ShortcutsSection, "ManualKissKey",
+                new KeyboardShortcut(KeyCode.None), "Manually start or stop the kiss engine for testing. Available only in Debug Mode.", 20, true);
+
+            // Debug entries are hidden from Configuration Manager unless DebugMode is enabled.
+            Overlay = Bind(config, DebugSection, "Overlay", false,
+                "Show the diagnostic overlay. Debug Mode must also be enabled.", 100, true);
+            LogSamples = Bind(config, DebugSection, "LogSamples", false,
+                "Write periodic diagnostic summaries to the BepInEx log.", 90, true);
+            LogIntervalSeconds = Bind(config, DebugSection, "LogIntervalSeconds", 1.0f,
+                "Interval for periodic diagnostic log entries.", 80, true, new AcceptableValueRange<float>(0.1f, 60.0f));
+            ScanIntervalSeconds = Bind(config, DebugSection, "SceneScanIntervalSeconds", 0.75f,
+                "Internal H-scene and target scan interval.", 70, true, new AcceptableValueRange<float>(0.1f, 10.0f));
+            CameraRescanIntervalSeconds = Bind(config, DebugSection, "CameraRescanIntervalSeconds", 0.35f,
+                "Internal active-camera rescan interval.", 60, true, new AcceptableValueRange<float>(0.1f, 10.0f));
+            ActionBridgeRescanSeconds = Bind(config, DebugSection, "ActionBridgeRescanSeconds", 0.50f,
+                "Internal HandCtrl and HFlag rescan interval.", 50, true, new AcceptableValueRange<float>(0.1f, 10.0f));
+            CompatibilityScanSeconds = Bind(config, DebugSection, "CompatibilityScanSeconds", 0.75f,
+                "Internal SensibleH and CyuNoVR state rescan interval.", 40, true, new AcceptableValueRange<float>(0.1f, 10.0f));
+            MouthOffsetX = Bind(config, DebugSection, "PlayerMouthOffsetX", 0.00f,
+                "Virtual player-mouth horizontal offset from the active camera, in metres.", 30, true, new AcceptableValueRange<float>(-2.0f, 2.0f));
+            MouthOffsetY = Bind(config, DebugSection, "PlayerMouthOffsetY", -0.10f,
+                "Virtual player-mouth vertical offset from the active camera, in metres.", 20, true, new AcceptableValueRange<float>(-2.0f, 2.0f));
+            MouthOffsetZ = Bind(config, DebugSection, "PlayerMouthOffsetZ", 0.02f,
+                "Virtual player-mouth forward offset from the active camera, in metres.", 10, true, new AcceptableValueRange<float>(-2.0f, 2.0f));
+
+            DebugMode.SettingChanged += OnDebugModeChanged;
+        }
+
+        internal Vector3 PlayerMouthOffset
+        {
+            get { return new Vector3(MouthOffsetX.Value, MouthOffsetY.Value, MouthOffsetZ.Value); }
+        }
+
+        private ConfigEntry<T> Bind<T>(
+            ConfigFile config,
+            string section,
+            string key,
+            T defaultValue,
+            string description,
+            int order,
+            bool debugOnly = false,
+            AcceptableValueBase acceptableValues = null)
+        {
+            ConfigurationManagerAttributes attributes = new ConfigurationManagerAttributes
+            {
+                Order = order,
+                Browsable = !debugOnly || (DebugMode != null && DebugMode.Value),
+                DispName = key
+            };
+
+            if (debugOnly)
+            {
+                _debugAttributes.Add(attributes);
+            }
+
+            return config.Bind(section, key, defaultValue,
+                new ConfigDescription(description, acceptableValues, attributes));
+        }
+
+        private void OnDebugModeChanged(object sender, EventArgs eventArgs)
+        {
+            bool visible = DebugMode.Value;
+            for (int i = 0; i < _debugAttributes.Count; i++)
+            {
+                _debugAttributes[i].Browsable = visible;
+            }
+
+            TryRefreshConfigurationManager();
+            if (_log != null)
+            {
+                _log.LogInfo("AutoKiss Debug Mode: " + (visible ? "enabled" : "disabled") +
+                    ". Reopen Configuration Manager if diagnostic entries do not refresh immediately.");
+            }
+        }
+
+        // Configuration Manager is optional. This best-effort reflection call avoids a hard
+        // dependency while allowing debug-only entries to appear or disappear after a toggle.
+        private static void TryRefreshConfigurationManager()
+        {
+            try
+            {
+                Type managerType = ReflectionAccess.FindLoadedType("ConfigurationManager.ConfigurationManager");
+                if (managerType == null)
+                {
+                    managerType = ReflectionAccess.FindLoadedType("ConfigurationManager.ConfigurationManagerPlugin");
+                }
+                if (managerType == null)
+                {
+                    return;
+                }
+
+                UnityEngine.Object[] managers = Resources.FindObjectsOfTypeAll(managerType);
+                if (managers == null || managers.Length == 0)
+                {
+                    return;
+                }
+
+                string[] methodNames = { "BuildSettingList", "Refresh", "ReloadSettings" };
+                for (int i = 0; i < methodNames.Length; i++)
+                {
+                    MethodInfo method = managerType.GetMethod(methodNames[i],
+                        BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                        null, Type.EmptyTypes, null);
+                    if (method != null)
+                    {
+                        method.Invoke(managers[0], null);
+                        return;
+                    }
+                }
+            }
+            catch
+            {
+                // Configuration Manager integration is optional; settings still take effect.
+            }
+        }
+    }
+
+    // Optional metadata consumed by BepInEx.ConfigurationManager without adding a reference
+    // to that plugin. The type name and public members intentionally follow its convention.
+    internal sealed class ConfigurationManagerAttributes
+    {
+        public bool? Browsable;
+        public string Category;
+        public object DefaultValue;
+        public bool? HideDefaultButton;
+        public bool? HideSettingName;
+        public string Description;
+        public string DispName;
+        public int? Order;
+        public bool? ReadOnly;
+        public Action<ConfigEntryBase> CustomDrawer;
+    }
+}

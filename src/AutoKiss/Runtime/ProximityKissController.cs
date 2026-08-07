@@ -1,0 +1,680 @@
+// AutoKiss source file: ProximityKissController.cs
+// Purpose: Implements the proximity state machine that starts, maintains, stops, and resumes automatic kisses.
+// Notes: Entry, active, cooldown, and position-change behavior are kept in one state machine.
+
+using System;
+using BepInEx.Logging;
+using UnityEngine;
+
+namespace AutoKiss
+{
+    // Owns the proximity state machine and decides when to start, maintain, stop, or resume a kiss.
+    internal sealed class ProximityKissController : IDisposable
+    {
+        private readonly PluginConfig _config;
+        private readonly ManualLogSource _log;
+        private readonly StandardKissBridge _bridge;
+
+        private bool _runtimeEnabled;
+        private float _bridgeRefreshTimer;
+        private float _candidateSeconds;
+        private float _exitInvalidSeconds;
+        private float _cooldownSeconds;
+        private string _state = "Disabled";
+        private string _decision = "not in H scene";
+        private string _activeAnimation = "-";
+        private int _activeContextRevision;
+        private int _startCount;
+        private float _activeSeconds;
+        private float _effectiveDistance;
+        private string _distanceMetric = "optical";
+
+        internal ProximityKissController(PluginConfig config, ManualLogSource log, CompatibilityManager compatibility)
+        {
+            _config = config;
+            _log = log;
+            _bridge = new StandardKissBridge(config, log, compatibility);
+            _runtimeEnabled = config.AutoKissEnabled.Value;
+            config.AutoKissEnabled.SettingChanged += OnConfiguredRuntimeChanged;
+        }
+
+        internal bool RuntimeEnabled
+        {
+            get { return _runtimeEnabled; }
+        }
+
+        internal void ToggleRuntime()
+        {
+            _runtimeEnabled = !_runtimeEnabled;
+            if (!_runtimeEnabled)
+            {
+                StopActive("auto kiss disabled by hotkey", true);
+                _state = "Disabled";
+                _decision = "press toggle key to enable";
+            }
+            else
+            {
+                _state = "Armed";
+                _decision = "auto kiss enabled";
+            }
+
+            _log.LogInfo("AutoKiss auto kiss: " + (_runtimeEnabled ? "ON" : "OFF"));
+        }
+
+        internal void ToggleManual(bool isHScene)
+        {
+            if (!isHScene)
+            {
+                _decision = "manual kiss ignored outside H scene";
+                return;
+            }
+
+            _bridge.Refresh();
+            if (_bridge.ActionActive)
+            {
+                StopActive("manual stop", true);
+                StartCooldown();
+                return;
+            }
+
+            string unsafeReason;
+            if (_bridge.IsUnsafe(out unsafeReason))
+            {
+                _state = "Blocked";
+                _decision = "manual start blocked: " + unsafeReason;
+                return;
+            }
+
+            string reason;
+            if (_bridge.Start(false, out reason))
+            {
+                _activeContextRevision = _bridge.ContextRevision;
+                _activeAnimation = _bridge.AnimationName;
+                _activeSeconds = 0f;
+                _state = "Kissing (manual)";
+                _decision = reason;
+                _startCount++;
+            }
+            else
+            {
+                _state = "Blocked";
+                _decision = "manual start failed: " + reason;
+            }
+        }
+
+
+        internal void ForceStop(string reason)
+        {
+            StopActive(reason, false);
+            ResetCandidate();
+            StartCooldown();
+            _state = _runtimeEnabled ? "Cooldown" : "Disabled";
+            _decision = reason;
+        }
+
+        // Advances the state machine for one frame. Scene safety and provider readiness are checked
+        // before distance conditions so invalid contexts cannot start or retain a kiss.
+        internal void Tick(bool isHScene, bool isVrScene, DiagnosticSample sample, float deltaTime)
+        {
+            deltaTime = Mathf.Max(0f, deltaTime);
+            _bridge.Tick(deltaTime);
+            _bridgeRefreshTimer -= deltaTime;
+            _cooldownSeconds = Mathf.Max(0f, _cooldownSeconds - deltaTime);
+            UpdateDetectionDistances(sample);
+
+            if (!isHScene || isVrScene)
+            {
+                StopActive(isVrScene ? "VR scene detected" : "left H scene", false);
+                ResetCandidate();
+                _state = isVrScene ? "VR ignored" : "Waiting";
+                _decision = isVrScene ? "desktop action disabled in VR" : "not in H scene";
+                return;
+            }
+
+            if (_bridgeRefreshTimer <= 0f)
+            {
+                _bridgeRefreshTimer = Mathf.Max(0.10f, _config.ActionBridgeRescanSeconds.Value);
+                bool automaticBeforeRefresh = _bridge.ActionIsAutomatic;
+                int revisionBeforeRefresh = _bridge.ContextRevision;
+                _bridge.Refresh();
+
+                if (automaticBeforeRefresh && !_bridge.ActionActive &&
+                    _bridge.ContextRevision != revisionBeforeRefresh &&
+                    _config.ContinueAcrossPositionChanges.Value &&
+                    TryResumeAfterContextChange(sample))
+                {
+                    return;
+                }
+            }
+
+            if (_bridge.ActionActive)
+            {
+                TickActive(sample, deltaTime);
+                return;
+            }
+
+            if (!_runtimeEnabled)
+            {
+                ResetCandidate();
+                _state = "Disabled";
+                _decision = "auto kiss disabled";
+                return;
+            }
+
+            string enterReason;
+            bool enter = IsEnterCondition(sample, out enterReason);
+
+            if (_cooldownSeconds > 0f)
+            {
+                ResetCandidate();
+                _state = "Cooldown";
+                _decision = "waiting for action cleanup";
+                return;
+            }
+
+            string unsafeReason;
+            if (_bridge.IsUnsafe(out unsafeReason))
+            {
+                ResetCandidate();
+                _state = "Blocked";
+                _decision = unsafeReason;
+                return;
+            }
+
+            if (!enter)
+            {
+                ResetCandidate();
+                _state = "Armed";
+                _decision = enterReason;
+                return;
+            }
+
+            _candidateSeconds += deltaTime;
+            _state = "Candidate";
+            _decision = "hold " + _candidateSeconds.ToString("0.00") + " / " +
+                Mathf.Max(0f, _config.EnterHoldSeconds.Value).ToString("0.00") + " s";
+
+            if (_candidateSeconds < Mathf.Max(0f, _config.EnterHoldSeconds.Value))
+            {
+                return;
+            }
+
+            StartKiss("entry hold complete");
+        }
+
+        internal KissRuntimeState CreateState()
+        {
+            KissRuntimeState state = new KissRuntimeState();
+            state.RuntimeEnabled = _runtimeEnabled;
+            state.ActionActive = _bridge.ActionActive;
+            state.BridgeReady = _bridge.IsReady;
+            state.ActiveKissEngineProvider = _bridge.ActiveKissEngineProvider;
+            state.Compatibility = _bridge.Compatibility;
+            state.State = _state;
+            state.Decision = _decision;
+            state.BridgeStatus = _bridge.Status;
+            state.FinishGateStatus = _bridge.FinishGateStatus;
+            state.FinishPolicy = _bridge.FinishPolicyName;
+            state.UseWorldDistance = _config.UseWorldDistance.Value;
+            state.ContinueAcrossPositionChanges = _config.ContinueAcrossPositionChanges.Value;
+            state.EffectiveDistance = _effectiveDistance;
+            state.DistanceMetric = _distanceMetric;
+            state.ModeName = _bridge.ModeName;
+            state.AnimationName = _bridge.AnimationName;
+            state.CandidateSeconds = _candidateSeconds;
+            state.ExitInvalidSeconds = _exitInvalidSeconds;
+            state.CooldownSeconds = _cooldownSeconds;
+            state.StartCount = _startCount;
+            state.RecoveryPending = _bridge.RecoveryPending;
+            state.RecoveryStatus = _bridge.RecoveryStatus;
+            state.AibuContext = _bridge.AibuContextSummary;
+            state.PreviousActionUseItem = _bridge.PreviousActionUseItem;
+            return state;
+        }
+
+        public void Dispose()
+        {
+            _config.AutoKissEnabled.SettingChanged -= OnConfiguredRuntimeChanged;
+            StopActive("controller disposed", false);
+            _bridge.Dispose();
+        }
+
+        private void OnConfiguredRuntimeChanged(object sender, EventArgs eventArgs)
+        {
+            _runtimeEnabled = _config.AutoKissEnabled.Value;
+            if (!_runtimeEnabled)
+            {
+                StopActive("auto kiss disabled by configuration", true);
+                _state = "Disabled";
+                _decision = "auto kiss disabled";
+            }
+            else
+            {
+                _state = "Armed";
+                _decision = "auto kiss enabled";
+            }
+        }
+
+        // Active kisses use wider viewport/angle limits and an exit grace period to avoid visible
+        // flicker when camera or character animation briefly moves the mouth across a boundary.
+        private void TickActive(DiagnosticSample sample, float deltaTime)
+        {
+            if (_bridge.ContextRevision != _activeContextRevision)
+            {
+                StopActive("H-scene context changed", false);
+                StartCooldown();
+                return;
+            }
+
+            if (_bridge.ShouldYieldToFinish)
+            {
+                string finishReason = _bridge.FinishInterruptionReason;
+                StopActiveForFinish("yielded to finish action: " + finishReason);
+                StartCooldown();
+                _state = "Finish action";
+                _decision = "AutoKiss released for " + finishReason;
+                return;
+            }
+
+            _activeSeconds += deltaTime;
+            string currentAnimation = _bridge.AnimationName;
+            if (_bridge.IgnoreAnimationChangeForFinish)
+            {
+                // In AllowFinishAndKeepKiss mode, Finish legitimately changes the H
+                // animation while the plugin-owned kiss state remains active. Adopt the
+                // current animation until the finish tracker has settled back to normal.
+                if (!IsUnknown(currentAnimation))
+                {
+                    _activeAnimation = currentAnimation;
+                }
+            }
+            else if (_activeSeconds < 0.75f)
+            {
+                // Let the normal mouth action transition from the previous animation into its kiss state.
+                if (!IsUnknown(currentAnimation))
+                {
+                    _activeAnimation = currentAnimation;
+                }
+            }
+            else if (!IsUnknown(_activeAnimation) && !IsUnknown(currentAnimation) &&
+                !String.Equals(_activeAnimation, currentAnimation, StringComparison.Ordinal))
+            {
+                string continuationReason;
+                if (_config.ContinueAcrossPositionChanges.Value &&
+                    IsPositionChangeContinuationCondition(sample, out continuationReason))
+                {
+                    string previousAnimation = _activeAnimation;
+                    _activeAnimation = currentAnimation;
+                    _activeSeconds = 0f;
+                    _exitInvalidSeconds = 0f;
+                    _state = "Kissing / position changed";
+                    _decision = "continued " + previousAnimation + " -> " + currentAnimation +
+                        ": " + continuationReason;
+                    _log.LogInfo("AutoKiss continued AutoKiss across position/animation change: " +
+                        previousAnimation + " -> " + currentAnimation + " | " + continuationReason);
+                }
+                else
+                {
+                    StopActive("position/animation changed", false);
+                    StartCooldown();
+                    return;
+                }
+            }
+
+            string maintainReason;
+            if (!_bridge.Maintain(out maintainReason))
+            {
+                StopActive(maintainReason, false);
+                StartCooldown();
+                return;
+            }
+
+
+            string exitReason;
+            if (IsContinueCondition(sample, out exitReason))
+            {
+                _exitInvalidSeconds = 0f;
+                _state = "Kissing";
+                _decision = "inside exit envelope";
+                return;
+            }
+
+            _exitInvalidSeconds += deltaTime;
+            _state = "Kissing / leaving";
+            _decision = exitReason + " (" + _exitInvalidSeconds.ToString("0.00") + " s)";
+            if (_exitInvalidSeconds >= Mathf.Max(0f, _config.ExitGraceSeconds.Value))
+            {
+                StopActive(exitReason, true);
+                StartCooldown();
+            }
+        }
+
+        // Entry is intentionally stricter than continuation: every spatial condition must remain
+        // valid for EnterHoldSeconds before the first automatic start.
+        private bool IsEnterCondition(DiagnosticSample sample, out string reason)
+        {
+            reason = "";
+            if (sample == null || !sample.IsValid)
+            {
+                reason = "camera or mouth not resolved";
+                return false;
+            }
+
+            if (sample.CameraDepth < _config.MinimumCameraDepth.Value)
+            {
+                reason = "mouth is behind/inside camera";
+                return false;
+            }
+
+            string metric;
+            float detectionDistance = GetTriggerDistance(sample, out metric);
+            if (!IsUsableDistance(detectionDistance))
+            {
+                reason = "trigger distance unavailable";
+                return false;
+            }
+
+            if (detectionDistance > _config.StartDistance.Value)
+            {
+                reason = metric + " trigger distance " + detectionDistance.ToString("0.000") + " > " +
+                    _config.StartDistance.Value.ToString("0.000") + " m";
+                return false;
+            }
+
+            if (!sample.IsInViewport)
+            {
+                reason = "mouth outside viewport";
+                return false;
+            }
+
+            float marginX = Mathf.Clamp(_config.ViewportMarginX.Value, 0f, 0.49f);
+            float marginY = Mathf.Clamp(_config.ViewportMarginY.Value, 0f, 0.49f);
+            if (sample.MouthViewport.x < marginX || sample.MouthViewport.x > 1f - marginX)
+            {
+                reason = "mouth outside horizontal trigger area";
+                return false;
+            }
+
+            if (sample.MouthViewport.y < marginY || sample.MouthViewport.y > 1f - marginY)
+            {
+                reason = "mouth outside vertical trigger area";
+                return false;
+            }
+
+            if (sample.LookAngle > _config.EnterLookAngle.Value)
+            {
+                reason = "look angle " + sample.LookAngle.ToString("0.0") + "°";
+                return false;
+            }
+
+            if (sample.FaceAngle > _config.EnterFaceAngle.Value)
+            {
+                reason = "not in front of face: " + sample.FaceAngle.ToString("0.0") + "°";
+                return false;
+            }
+
+            reason = "all enter conditions satisfied";
+            return true;
+        }
+
+        private bool IsContinueCondition(DiagnosticSample sample, out string reason)
+        {
+            reason = "";
+            if (sample == null || !sample.IsValid)
+            {
+                reason = "lost camera or mouth";
+                return false;
+            }
+
+            if (sample.CameraDepth < _config.MinimumCameraDepth.Value * 0.5f)
+            {
+                reason = "mouth moved behind camera";
+                return false;
+            }
+
+            string metric;
+            float triggerDistance = GetTriggerDistance(sample, out metric);
+            if (!IsUsableDistance(triggerDistance))
+            {
+                reason = "trigger distance unavailable";
+                return false;
+            }
+
+            if (triggerDistance > _config.EndDistance.Value)
+            {
+                reason = "moved beyond " + metric + " exit distance";
+                return false;
+            }
+
+            float overscanX = Mathf.Clamp(_config.ActiveViewportOverscanX.Value, 0f, 1f);
+            float overscanY = Mathf.Clamp(_config.ActiveViewportOverscanY.Value, 0f, 1f);
+            if (sample.MouthViewport.x < -overscanX || sample.MouthViewport.x > 1f + overscanX)
+            {
+                reason = "mouth moved beyond horizontal viewport overscan";
+                return false;
+            }
+
+            if (sample.MouthViewport.y < -overscanY || sample.MouthViewport.y > 1f + overscanY)
+            {
+                reason = "mouth moved beyond vertical viewport overscan";
+                return false;
+            }
+
+            if (sample.LookAngle > _config.ExitLookAngle.Value)
+            {
+                reason = "looked away";
+                return false;
+            }
+
+            if (sample.FaceAngle > _config.ExitFaceAngle.Value)
+            {
+                reason = "moved behind face";
+                return false;
+            }
+
+            reason = "inside exit envelope";
+            return true;
+        }
+
+
+        // Position changes may replace H-scene objects. Continuation requires the stricter start
+        // envelope so a new position cannot inherit an unrelated close-range kiss.
+        private bool IsPositionChangeContinuationCondition(DiagnosticSample sample, out string reason)
+        {
+            reason = "";
+            if (sample == null || !sample.IsValid)
+            {
+                reason = "camera or mouth not resolved after position change";
+                return false;
+            }
+
+            if (sample.CameraDepth < _config.MinimumCameraDepth.Value * 0.5f)
+            {
+                reason = "mouth moved behind camera after position change";
+                return false;
+            }
+
+            string metric;
+            float triggerDistance = GetTriggerDistance(sample, out metric);
+            if (!IsUsableDistance(triggerDistance))
+            {
+                reason = "trigger distance unavailable after position change";
+                return false;
+            }
+
+            if (triggerDistance > _config.StartDistance.Value)
+            {
+                reason = metric + " distance " + triggerDistance.ToString("0.000") + " > " +
+                    _config.StartDistance.Value.ToString("0.000") + " m";
+                return false;
+            }
+
+            float overscanX = Mathf.Clamp(_config.ActiveViewportOverscanX.Value, 0f, 1f);
+            float overscanY = Mathf.Clamp(_config.ActiveViewportOverscanY.Value, 0f, 1f);
+            if (sample.MouthViewport.x < -overscanX || sample.MouthViewport.x > 1f + overscanX ||
+                sample.MouthViewport.y < -overscanY || sample.MouthViewport.y > 1f + overscanY)
+            {
+                reason = "mouth outside active viewport envelope after position change";
+                return false;
+            }
+
+            if (sample.LookAngle > _config.ExitLookAngle.Value)
+            {
+                reason = "look angle outside active envelope after position change";
+                return false;
+            }
+
+            if (sample.FaceAngle > _config.ExitFaceAngle.Value)
+            {
+                reason = "camera behind face after position change";
+                return false;
+            }
+
+            reason = metric + " distance " + triggerDistance.ToString("0.000") +
+                " <= StartDistance " + _config.StartDistance.Value.ToString("0.000") + " m";
+            return true;
+        }
+
+        private bool TryResumeAfterContextChange(DiagnosticSample sample)
+        {
+            string continuationReason;
+            if (!IsPositionChangeContinuationCondition(sample, out continuationReason))
+            {
+                _state = "Armed";
+                _decision = "position context changed; resume skipped: " + continuationReason;
+                return false;
+            }
+
+            string startReason;
+            if (!_bridge.Start(true, out startReason))
+            {
+                _state = "Blocked";
+                _decision = "position context changed; immediate resume failed: " + startReason;
+                return false;
+            }
+
+            _activeContextRevision = _bridge.ContextRevision;
+            _activeAnimation = _bridge.AnimationName;
+            _activeSeconds = 0f;
+            _candidateSeconds = 0f;
+            _exitInvalidSeconds = 0f;
+            _startCount++;
+            _state = "Kissing / position rebound";
+            _decision = "immediate resume after position context change: " + continuationReason;
+            _log.LogInfo("AutoKiss immediately resumed AutoKiss after H-scene context change: " +
+                continuationReason + " | " + startReason);
+            return true;
+        }
+
+        private void UpdateDetectionDistances(DiagnosticSample sample)
+        {
+            _effectiveDistance = GetTriggerDistance(sample, out _distanceMetric);
+        }
+
+        // Optical distance is authoritative by default. World distance is opt-in because some
+        // camera mods leave the Camera transform fixed while changing perceived distance via FOV.
+        private float GetTriggerDistance(DiagnosticSample sample, out string metric)
+        {
+            metric = "optical";
+            if (sample == null || !sample.IsValid)
+            {
+                return 0f;
+            }
+
+            float optical = sample.OpticalDistance;
+            if (!_config.UseWorldDistance.Value)
+            {
+                return optical;
+            }
+
+            float world = sample.WorldDistance;
+            bool opticalValid = IsUsableDistance(optical);
+            bool worldValid = IsUsableDistance(world);
+            if (opticalValid && worldValid)
+            {
+                if (world <= optical)
+                {
+                    metric = "hybrid-min(world)";
+                    return world;
+                }
+
+                metric = "hybrid-min(optical)";
+                return optical;
+            }
+
+            if (worldValid)
+            {
+                metric = "world fallback";
+                return world;
+            }
+
+            return optical;
+        }
+
+        // Starting the bridge is the only point where the state machine acquires game-side kiss
+        // ownership. Failure leaves the controller armed and records the bridge reason.
+        private void StartKiss(string trigger)
+        {
+            string startReason;
+            if (_bridge.Start(true, out startReason))
+            {
+                _activeContextRevision = _bridge.ContextRevision;
+                _activeAnimation = _bridge.AnimationName;
+                _activeSeconds = 0f;
+                _startCount++;
+                _state = "Kissing";
+                _decision = trigger + ": " + startReason;
+                _candidateSeconds = 0f;
+                _exitInvalidSeconds = 0f;
+            }
+            else
+            {
+                _state = "Blocked";
+                _decision = "start failed: " + startReason;
+                ResetCandidate();
+                StartCooldown();
+            }
+        }
+
+        private static bool IsUsableDistance(float value)
+        {
+            return value > 0f && !Single.IsNaN(value) && !Single.IsInfinity(value);
+        }
+
+        private void StopActive(string reason, bool allowAibuRecovery)
+        {
+            _bridge.Stop(reason, allowAibuRecovery);
+            ResetActiveTracking();
+        }
+
+        private void StopActiveForFinish(string reason)
+        {
+            _bridge.StopForFinish(reason);
+            ResetActiveTracking();
+        }
+
+        private void ResetActiveTracking()
+        {
+            _candidateSeconds = 0f;
+            _exitInvalidSeconds = 0f;
+            _activeAnimation = "-";
+            _activeSeconds = 0f;
+        }
+
+        private void ResetCandidate()
+        {
+            _candidateSeconds = 0f;
+            _exitInvalidSeconds = 0f;
+        }
+
+        private void StartCooldown()
+        {
+            _cooldownSeconds = Mathf.Max(0f, _config.CooldownSeconds.Value);
+        }
+
+        private static bool IsUnknown(string value)
+        {
+            return String.IsNullOrEmpty(value) || value == "-" || value == "<unreadable>";
+        }
+    }
+}
