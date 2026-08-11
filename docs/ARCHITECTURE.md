@@ -28,7 +28,7 @@ AutoKiss always owns:
 - non-VR H-scene detection;
 - camera and female target selection;
 - optical/world distance calculation;
-- the proximity state machine;
+- the automatic-kiss state machine, including proximity and `AlwaysKiss` policies;
 - mode filtering;
 - finish-action policy selection;
 - continuation after position changes;
@@ -77,7 +77,7 @@ The diagnostics overlay reports full candidate transform paths and the reason th
 
 ## Multi-partner target selection
 
-`FemaleResolver` performs character hierarchy discovery when an H scene is first resolved, during a short warm-up, or after a cached target becomes invalid. It then rescales the already-discovered targets every frame as the camera moves. In scenes with more than one female character:
+`FemaleResolver` performs character hierarchy discovery when an H scene is first resolved, during a short warm-up, or after a cached target becomes invalid. In proximity mode it then rescales the already-discovered targets every frame as the camera moves. In scenes with more than one female character:
 
 - targets behind the active camera are rejected for normal selection;
 - visible mouths are preferred over off-screen mouths;
@@ -86,6 +86,8 @@ The diagnostics overlay reports full candidate transform paths and the reason th
 - when another target becomes meaningfully closer, the current plugin-owned kiss is released before the state machine arms against the newly selected mouth.
 
 This logic chooses the proximity target only. It does not explicitly tell the game or an external kiss engine which female character must receive the game-side kiss action.
+
+When `AlwaysKiss` is active, camera proximity no longer selects the logical partner. `StandardKissBridge` exposes the H scene's primary female (`lstFemale[0]`, paired with the primary `hand` controller), and `FemaleResolver` prefers that target for diagnostics and gaze effects. The actual kiss action still remains a game-context action rather than a per-character command.
 
 ## Mouth anchor resolution
 
@@ -115,6 +117,8 @@ Scene-wide Unity searches are treated as recovery/discovery operations rather th
 - idle game-state safety reflection is deferred until the spatial entry envelope is satisfied, while an already-observed finish sequence continues to be maintained until it settles.
 
 When `AutoKissEnabled` is off and no manual plugin-owned kiss or active diagnostics require runtime data, scene, proximity, camera, compatibility, and action-bridge polling are skipped. A configured manual debug kiss performs a one-shot H-scene detection when invoked.
+
+`AlwaysKiss` reuses the same controller and game-side bridge but bypasses the spatial entry/exit envelope. It still refreshes the H action context, applies mode filters, respects finish policy, and yields to unsafe/conflicting game actions. Position or camera changes do not stop an AlwaysKiss-owned action solely because spatial data changed.
 
 ## Distance model
 

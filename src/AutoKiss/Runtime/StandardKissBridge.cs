@@ -366,6 +366,19 @@ namespace AutoKiss
             }
         }
 
+        // Returns the primary female paired with HSceneProc.hand. Koikatsu exposes a second
+        // HandCtrl separately as hand1 in multi-female contexts; AutoKiss deliberately owns only
+        // the primary hand path, so AlwaysKiss consistently targets lstFemale[0] rather than
+        // following camera proximity or an alternate secondary-hand target.
+        internal object MainFemaleChaControl
+        {
+            get
+            {
+                IList females = ReflectionAccess.GetMemberValue(_hSceneProc, "lstFemale", "females") as IList;
+                return females == null || females.Count == 0 ? null : GetIndexedValue(females, 0);
+            }
+        }
+
         internal string CurrentAnimationStateName
         {
             get
@@ -1495,6 +1508,24 @@ namespace AutoKiss
                 {
                     handCtrl = behaviour;
                     hFlag = flags;
+                }
+            }
+
+            // Multi-female H scenes can expose both hand and hand1. Prefer HSceneProc.hand
+            // explicitly so the game-side kiss action and AlwaysKiss's logical primary female
+            // remain on the same main-partner path. Fall back to the discovered HandCtrl only
+            // when the HSceneProc field is unavailable on a game/version variant.
+            if (hSceneProc != null)
+            {
+                object primaryHand = ReflectionAccess.GetMemberValue(hSceneProc, "hand", "handCtrl");
+                if (primaryHand != null && String.Equals(primaryHand.GetType().Name, "HandCtrl", StringComparison.Ordinal))
+                {
+                    object primaryFlag = ReflectionAccess.GetMemberValue(primaryHand, "flags", "flag", "hFlag");
+                    if (IsHFlag(primaryFlag))
+                    {
+                        handCtrl = primaryHand;
+                        hFlag = primaryFlag;
+                    }
                 }
             }
 

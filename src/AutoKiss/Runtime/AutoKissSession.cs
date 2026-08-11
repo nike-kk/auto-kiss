@@ -146,14 +146,25 @@ namespace AutoKiss
                 }
             }
 
-            // Already-discovered female targets are still rescored every frame. This is numerical
-            // work only and lets multi-partner scenes follow the woman the camera approaches.
-            if (targetsUsable)
+            // Proximity mode rescales targets every frame so it can follow the woman the camera
+            // approaches. AlwaysKiss uses the H-scene primary female and refreshes that selection
+            // only on the throttled scene/context pass above, avoiding new per-frame reflection.
+            if (targetsUsable && !_kissController.AlwaysKissRuntimeEnabled)
             {
                 RefreshSelectedTarget();
             }
 
             if (!targetsUsable || !RuntimeUtil.IsAliveAndActive(_camera) || _target == null || !_target.IsValid)
+            {
+                _sample = DiagnosticSample.Empty;
+                _kissController.Tick(true, false, _sample, deltaTime);
+                return;
+            }
+
+            // AlwaysKiss does not consume spatial samples. Keep them available only when debug
+            // diagnostics explicitly need distance/viewport data; gaze effects use camera/target
+            // references directly and do not require ProximityCalculator output.
+            if (_kissController.AlwaysKissRuntimeEnabled && !diagnosticsNeedRuntimeData)
             {
                 _sample = DiagnosticSample.Empty;
                 _kissController.Tick(true, false, _sample, deltaTime);
@@ -346,17 +357,19 @@ namespace AutoKiss
         }
 
         // Re-evaluates the selected female without performing another scene-wide character scan.
-        // When multiple women are present, FemaleResolver applies proximity scoring plus a small
-        // hysteresis. A genuine target change releases the previous plugin-owned kiss before the
-        // normal state machine can arm against the newly selected mouth.
+        // Proximity mode follows the most relevant mouth with hysteresis. AlwaysKiss instead
+        // follows the H-scene's primary female and never lets camera-driven target changes stop the
+        // game-side kiss action.
         private void RefreshSelectedTarget()
         {
-            FemaleTarget selected = _femaleResolver.SelectTarget(
-                _targets,
-                _camera,
-                _config.PlayerMouthOffset,
-                Mathf.Max(1f, _config.ReferenceFov.Value),
-                _config.UseWorldDistance.Value);
+            FemaleTarget selected = _kissController.AlwaysKissRuntimeEnabled
+                ? _femaleResolver.SelectMainTarget(_targets, _kissController.MainFemaleChaControl)
+                : _femaleResolver.SelectTarget(
+                    _targets,
+                    _camera,
+                    _config.PlayerMouthOffset,
+                    Mathf.Max(1f, _config.ReferenceFov.Value),
+                    _config.UseWorldDistance.Value);
 
             string targetIdentity = selected == null ? "" : selected.Identity;
             bool targetChanged = !String.Equals(targetIdentity, _lastTargetIdentity, StringComparison.Ordinal);
@@ -371,7 +384,7 @@ namespace AutoKiss
             _lastTargetIdentity = targetIdentity;
             _proximityCalculator.Reset();
 
-            if (changedFromExistingTarget)
+            if (changedFromExistingTarget && !_kissController.AlwaysKissRuntimeEnabled)
             {
                 _kissController.ForceStop("female target changed");
             }
@@ -410,7 +423,7 @@ namespace AutoKiss
                 bool changedFromExistingCamera = previousCamera != null;
                 _lastCameraIdentity = cameraIdentity;
                 _proximityCalculator.Reset();
-                if (changedFromExistingCamera)
+                if (changedFromExistingCamera && !_kissController.AlwaysKissRuntimeEnabled)
                 {
                     _kissController.ForceStop("active camera changed");
                 }

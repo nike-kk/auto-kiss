@@ -48,7 +48,7 @@ namespace AutoKiss
         public const string PluginGuid = "com.autokiss.kk";
 #endif
         public const string PluginName = "AutoKiss";
-        public const string PluginVersion = "0.1.2";
+        public const string PluginVersion = "0.2.0";
 
         // One session owns all mutable runtime state. Keeping it behind the plugin entry point
         // makes Unity lifecycle cleanup predictable when the plugin or scene is unloaded.
@@ -64,9 +64,9 @@ namespace AutoKiss
             _session = new AutoKissSession(Settings, Logger);
 
 #if KKS
-            Logger.LogInfo("AutoKiss v0.1.2 loaded for Koikatsu Sunshine.");
+            Logger.LogInfo("AutoKiss v0.2.0 loaded for Koikatsu Sunshine.");
 #else
-            Logger.LogInfo("AutoKiss v0.1.2 loaded for Koikatsu.");
+            Logger.LogInfo("AutoKiss v0.2.0 loaded for Koikatsu.");
 #endif
         }
 
@@ -124,6 +124,7 @@ namespace AutoKiss
 
         internal readonly ConfigEntry<bool> Enabled;
         internal readonly ConfigEntry<bool> AutoKissEnabled;
+        internal readonly ConfigEntry<bool> AlwaysKiss;
         internal readonly ConfigEntry<bool> DebugMode;
 
         internal readonly ConfigEntry<bool> EnableInAibu;
@@ -197,17 +198,19 @@ namespace AutoKiss
             Enabled = Bind(config, GeneralSection, "Enabled", true,
                 "Master switch for the plugin. Turning this off immediately releases any kiss action owned by AutoKiss.", 1000);
             AutoKissEnabled = Bind(config, GeneralSection, "AutoKissEnabled", true,
-                "Enable proximity-triggered kissing while the plugin itself remains loaded.", 990);
+                "Enable automatic kissing while the plugin itself remains loaded. AlwaysKiss changes this from proximity-triggered behavior to continuous kissing.", 990);
+            AlwaysKiss = Bind(config, GeneralSection, "AlwaysKiss", false,
+                "Continuously keep a kiss active in enabled H modes, regardless of camera position, viewport, angles, or distance. AutoKissEnabled must also be enabled.", 985);
             DebugMode = Bind(config, GeneralSection, "DebugMode", false,
                 "Expose diagnostic settings and tools. Reopen Configuration Manager after changing this value; a restart may be required by some Configuration Manager versions.", 980);
 
-            // Mode filters prevent the proximity state machine from entering unsupported H modes.
+            // Mode filters apply to both proximity-triggered and continuous automatic kissing.
             EnableInAibu = Bind(config, ModesSection, "EnableInAibu", true,
-                "Allow proximity-triggered kissing in Aibu mode.", 900);
+                "Allow automatic kissing in Aibu mode.", 900);
             EnableInHoushi = Bind(config, ModesSection, "EnableInHoushi", false,
-                "Allow proximity-triggered kissing in Houshi modes. Disabled by default.", 890);
+                "Allow automatic kissing in Houshi modes. Disabled by default.", 890);
             EnableInSonyu = Bind(config, ModesSection, "EnableInSonyu", true,
-                "Allow proximity-triggered kissing in Sonyu modes.", 880);
+                "Allow automatic kissing in Sonyu modes.", 880);
 
             // Distance settings define the physical/optical envelope. Optical distance is the
             // default because camera mods commonly change FOV without moving the Camera transform.
@@ -303,7 +306,7 @@ namespace AutoKiss
 
             // Shortcuts are intentionally unassigned so the plugin does not capture keys by default.
             ToggleAutoKissKey = Bind(config, ShortcutsSection, "ToggleAutoKissKey",
-                new KeyboardShortcut(KeyCode.None), "Toggle proximity-triggered kissing at runtime.", 50);
+                new KeyboardShortcut(KeyCode.None), "Toggle automatic kissing at runtime, including AlwaysKiss mode.", 50);
             ToggleOverlayKey = Bind(config, ShortcutsSection, "ToggleOverlayKey",
                 new KeyboardShortcut(KeyCode.None), "Toggle the diagnostic overlay. Available only in Debug Mode.", 40, true);
             CycleTargetKey = Bind(config, ShortcutsSection, "CycleTargetKey",

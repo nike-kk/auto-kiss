@@ -12,8 +12,13 @@ KKS: BepInEx/config/com.autokiss.kks.cfg
 | Setting | Default | Description |
 | --- | ---: | --- |
 | `Enabled` | `true` | Master switch. Disabling it releases plugin-owned state. |
-| `AutoKissEnabled` | `true` | Enables proximity-triggered kissing while the plugin remains loaded. |
+| `AutoKissEnabled` | `true` | Enables automatic kissing while the plugin remains loaded. |
+| `AlwaysKiss` | `false` | When `AutoKissEnabled` is also enabled, continuously keeps kissing active in enabled H modes and bypasses camera/proximity entry and exit conditions. |
 | `DebugMode` | `false` | Exposes debug-only settings and tools. |
+
+With `AlwaysKiss = false`, the normal proximity state machine is used. With `AlwaysKiss = true`, camera position, viewport, angle, distance, `EnterHoldSeconds`, `ExitGraceSeconds`, and proximity-based position-change checks no longer control whether the kiss is active. Mode filters, finish-action policy, provider safety checks, and conflicting H actions still apply.
+
+In multi-partner scenes, `AlwaysKiss` stays on the H scene's primary `hand` / `lstFemale[0]` partner rather than switching the logical target based on camera proximity.
 
 ## 02 - Modes
 
@@ -36,7 +41,7 @@ With `UseWorldDistance = false`, AutoKiss uses optical distance. With it enabled
 
 ## 04 - Detection
 
-This section controls entry hold time, exit grace, cooldown, viewport envelopes, camera depth, angle limits, and continuation across position changes.
+This section controls entry hold time, exit grace, cooldown, viewport envelopes, camera depth, angle limits, and continuation across position changes for proximity mode. Spatial settings are ignored while `AlwaysKiss` is active; `CooldownSeconds` is still used after action cleanup/failure to avoid restart loops.
 
 The default configuration requires a stable entry for `0.25` seconds and allows a brief invalid period before ending a kiss.
 
@@ -75,7 +80,7 @@ AutoKiss stores and restores only values it owns.
 | `AutoKiss` | Uses the built-in game bridge. |
 | `SensibleH` | Uses SensibleH when operational; otherwise falls back to AutoKiss. |
 
-The proximity detector, finish policy, mode filters, and position-change logic always remain owned by AutoKiss.
+The automatic-kiss policy (proximity or AlwaysKiss), finish policy, mode filters, and position-change logic always remain owned by AutoKiss.
 
 ### GazeProvider
 

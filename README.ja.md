@@ -1,10 +1,10 @@
 # AutoKiss
 
-AutoKissは、**コイカツ（KK）**および**コイカツ！サンシャイン（KKS）**向けのBepInEx 5プラグインです。通常の非VR Hシーンで、使用中のカメラが女性キャラクターの口元へ近づくと、ゲームのキス処理を開始します。
+AutoKissは、**コイカツ（KK）**および**コイカツ！サンシャイン（KKS）**向けのBepInEx 5プラグインです。通常の非VR Hシーンで、カメラと口元の接近からキスを開始するほか、任意の`AlwaysKiss`モードではカメラ位置に関係なくキス状態を維持できます。
 
 接近判定、モード判定、Finishアクションのポリシー、AutoKissの状態機械はこのプラグインが管理します。ゲーム側のキス実行にはAutoKiss内蔵エンジンを使用し、必要に応じてSensibleHをフォールバックまたは明示的なプロバイダーとして利用できます。
 
-> **バージョン：** `0.1.2`
+> **バージョン：** `0.2.0`
 
 English: [README.md](README.md)  
 简体中文: [README.zh-CN.md](README.zh-CN.md)
@@ -13,15 +13,16 @@ English: [README.md](README.md)
 
 | ゲーム | DLL | リリースZIP |
 | --- | --- | --- |
-| コイカツ | `KK_AutoKiss.dll` | `AutoKiss_v0.1.2_KK.zip` |
-| コイカツ！サンシャイン | `KKS_AutoKiss.dll` | `AutoKiss_v0.1.2_KKS.zip` |
+| コイカツ | `KK_AutoKiss.dll` | `AutoKiss_v0.2.0_KK.zip` |
+| コイカツ！サンシャイン | `KKS_AutoKiss.dll` | `AutoKiss_v0.2.0_KKS.zip` |
 
 KK版とKKS版は別ビルドです。対象ゲームに対応するDLLだけを導入してください。
 
 ## 主な機能
 
 - 通常の非VR Hシーンで、カメラと口元の接近からキスを開始
-- 複数女性がいるシーンでは、カメラに明確に近い表示中の女性の口元へ対象を自動切替
+- `AlwaysKiss`を有効にすると、カメラ位置・画面内外・角度・距離に関係なくキス状態を維持
+- 複数女性がいるシーンでは、通常の接近モードはカメラに明確に近い女性を追従し、`AlwaysKiss`ではHシーン側のメイン女性1人を対象にする
 - カメラMODを考慮したFOVベースのOptical distance
 - 任意でWorld distanceを併用
 - Aibu・Houshi・Sonyuごとの有効／無効設定
@@ -76,6 +77,7 @@ KKS: BepInEx/config/com.autokiss.kks.cfg
 
 - プラグイン全体：有効
 - 距離によるAutoKiss：有効
+- AlwaysKiss：無効
 - Aibu：有効
 - Houshi：無効
 - Sonyu：有効
@@ -131,8 +133,8 @@ build-all.cmd
 生成物：
 
 ```text
-dist/AutoKiss_v0.1.2_KK.zip
-dist/AutoKiss_v0.1.2_KKS.zip
+dist/AutoKiss_v0.2.0_KK.zip
+dist/AutoKiss_v0.2.0_KKS.zip
 dist/SHA256SUMS.txt
 ```
 

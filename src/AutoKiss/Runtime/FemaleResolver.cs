@@ -282,6 +282,46 @@ namespace AutoKiss
             return targets[index];
         }
 
+        // AlwaysKiss must not follow whichever woman happens to be closest to the camera. Prefer
+        // the H-scene's primary female when the bridge can identify her; otherwise retain the
+        // current selection (or fall back deterministically to the first resolved female).
+        internal FemaleTarget SelectMainTarget(List<FemaleTarget> targets, object mainFemale)
+        {
+            if (targets == null || targets.Count == 0)
+            {
+                _selectedDisplayIndex = 0;
+                _selectedIdentity = null;
+                _cycleRequested = false;
+                _manualSelectionHoldUntil = 0f;
+                return null;
+            }
+
+            int index = -1;
+            if (mainFemale != null)
+            {
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    if (ReferenceEquals(targets[i].ChaControl, mainFemale))
+                    {
+                        index = i;
+                        break;
+                    }
+                }
+            }
+
+            if (index < 0)
+            {
+                int currentIndex = FindIdentityIndex(targets, _selectedIdentity);
+                index = currentIndex >= 0 ? currentIndex : 0;
+            }
+
+            _cycleRequested = false;
+            _manualSelectionHoldUntil = 0f;
+            _selectedDisplayIndex = index + 1;
+            _selectedIdentity = targets[index].Identity;
+            return targets[index];
+        }
+
         private static int FindIdentityIndex(List<FemaleTarget> targets, string identity)
         {
             if (String.IsNullOrEmpty(identity))

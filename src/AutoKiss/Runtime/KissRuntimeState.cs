@@ -4,12 +4,13 @@
 
 namespace AutoKiss
 {
-    // Diagnostic view of the current proximity state machine and game-side kiss bridge.
+    // Diagnostic view of the current automatic-kiss state machine and game-side kiss bridge.
     internal sealed class KissRuntimeState
     {
         internal static readonly KissRuntimeState Empty = new KissRuntimeState();
 
         internal bool RuntimeEnabled;
+        internal bool AlwaysKiss;
         internal bool ActionActive;
         internal bool BridgeReady;
         internal string ActiveKissEngineProvider = "AutoKiss";

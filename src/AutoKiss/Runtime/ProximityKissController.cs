@@ -1,5 +1,5 @@
 // AutoKiss source file: ProximityKissController.cs
-// Purpose: Implements the proximity state machine that starts, maintains, stops, and resumes automatic kisses.
+// Purpose: Implements automatic kiss policy for proximity-triggered and continuous AlwaysKiss modes.
 // Notes: Entry, active, cooldown, and position-change behavior are kept in one state machine.
 
 using System;
@@ -8,7 +8,7 @@ using UnityEngine;
 
 namespace AutoKiss
 {
-    // Owns the proximity state machine and decides when to start, maintain, stop, or resume a kiss.
+    // Owns the automatic kiss state machine and decides when to start, maintain, stop, or resume a kiss.
     internal sealed class ProximityKissController : IDisposable
     {
         private readonly PluginConfig _config;
@@ -20,6 +20,7 @@ namespace AutoKiss
         private float _candidateSeconds;
         private float _exitInvalidSeconds;
         private float _cooldownSeconds;
+        private float _alwaysKissRetrySeconds;
         private string _state = "Disabled";
         private string _decision = "not in H scene";
         private string _activeAnimation = "-";
@@ -48,9 +49,19 @@ namespace AutoKiss
             get { return _bridge.ActionActive; }
         }
 
+        internal bool AlwaysKissRuntimeEnabled
+        {
+            get { return _runtimeEnabled && _config.AlwaysKiss.Value; }
+        }
+
         internal CompatibilityState Compatibility
         {
             get { return _bridge.Compatibility; }
+        }
+
+        internal object MainFemaleChaControl
+        {
+            get { return _bridge.MainFemaleChaControl; }
         }
 
         internal void ToggleRuntime()
@@ -127,6 +138,7 @@ namespace AutoKiss
         internal void Tick(bool isHScene, bool isVrScene, DiagnosticSample sample, float deltaTime)
         {
             deltaTime = Mathf.Max(0f, deltaTime);
+            bool alwaysKiss = _runtimeEnabled && _config.AlwaysKiss.Value;
             bool bridgeMaintenanceTicked = _bridge.NeedsMaintenance;
             if (bridgeMaintenanceTicked)
             {
@@ -136,6 +148,7 @@ namespace AutoKiss
             }
             _bridgeRefreshTimer -= deltaTime;
             _cooldownSeconds = Mathf.Max(0f, _cooldownSeconds - deltaTime);
+            _alwaysKissRetrySeconds = Mathf.Max(0f, _alwaysKissRetrySeconds - deltaTime);
             UpdateDetectionDistances(sample);
 
             if (!isHScene || isVrScene)
@@ -169,8 +182,9 @@ namespace AutoKiss
 
                     if (automaticBeforeRefresh && !_bridge.ActionActive &&
                         _bridge.ContextRevision != revisionBeforeRefresh &&
-                        _config.ContinueAcrossPositionChanges.Value &&
-                        TryResumeAfterContextChange(sample))
+                        ((alwaysKiss && TryResumeAlwaysAfterContextChange()) ||
+                         (!alwaysKiss && _config.ContinueAcrossPositionChanges.Value &&
+                          TryResumeAfterContextChange(sample))))
                     {
                         return;
                     }
@@ -179,12 +193,9 @@ namespace AutoKiss
 
             if (_bridge.ActionActive)
             {
-                TickActive(sample, deltaTime);
+                TickActive(sample, deltaTime, alwaysKiss);
                 return;
             }
-
-            string enterReason;
-            bool enter = IsEnterCondition(sample, out enterReason);
 
             if (_cooldownSeconds > 0f)
             {
@@ -193,6 +204,37 @@ namespace AutoKiss
                 _decision = "waiting for action cleanup";
                 return;
             }
+
+            if (alwaysKiss)
+            {
+                // Continuous mode deliberately ignores every camera/proximity condition. The
+                // game-side safety/mode gate still applies so disabled modes, finish actions, and
+                // conflicting H actions retain ownership when appropriate. Blocked retries are
+                // lightly throttled to avoid turning an unavailable mode/action into a reflection
+                // poll on every rendered frame.
+                if (_alwaysKissRetrySeconds > 0f)
+                {
+                    _state = "AlwaysKiss / waiting";
+                    _decision = "waiting to retry game-side kiss ownership";
+                    return;
+                }
+
+                string alwaysKissUnsafeReason;
+                if (_bridge.IsUnsafe(bridgeMaintenanceTicked ? 0f : deltaTime, out alwaysKissUnsafeReason))
+                {
+                    _alwaysKissRetrySeconds = 0.10f;
+                    ResetCandidate();
+                    _state = "AlwaysKiss / blocked";
+                    _decision = alwaysKissUnsafeReason;
+                    return;
+                }
+
+                StartKiss("AlwaysKiss", true);
+                return;
+            }
+
+            string enterReason;
+            bool enter = IsEnterCondition(sample, out enterReason);
 
             if (!enter)
             {
@@ -225,13 +267,14 @@ namespace AutoKiss
                 return;
             }
 
-            StartKiss("entry hold complete");
+            StartKiss("entry hold complete", false);
         }
 
         internal KissRuntimeState CreateState()
         {
             KissRuntimeState state = new KissRuntimeState();
             state.RuntimeEnabled = _runtimeEnabled;
+            state.AlwaysKiss = AlwaysKissRuntimeEnabled;
             state.ActionActive = _bridge.ActionActive;
             state.BridgeReady = _bridge.IsReady;
             state.ActiveKissEngineProvider = _bridge.ActiveKissEngineProvider;
@@ -281,13 +324,18 @@ namespace AutoKiss
             }
         }
 
-        // Active kisses use wider viewport/angle limits and an exit grace period to avoid visible
-        // flicker when camera or character animation briefly moves the mouth across a boundary.
-        private void TickActive(DiagnosticSample sample, float deltaTime)
+        // Proximity kisses use wider viewport/angle limits and an exit grace period. AlwaysKiss
+        // bypasses the spatial exit envelope entirely while retaining game-state safety checks.
+        private void TickActive(DiagnosticSample sample, float deltaTime, bool alwaysKiss)
         {
             if (_bridge.ContextRevision != _activeContextRevision)
             {
                 StopActive("H-scene context changed", false);
+                if (alwaysKiss && TryResumeAlwaysAfterContextChange())
+                {
+                    return;
+                }
+
                 StartCooldown();
                 return;
             }
@@ -326,7 +374,19 @@ namespace AutoKiss
                 !String.Equals(_activeAnimation, currentAnimation, StringComparison.Ordinal))
             {
                 string continuationReason;
-                if (_config.ContinueAcrossPositionChanges.Value &&
+                if (alwaysKiss)
+                {
+                    string previousAnimation = _activeAnimation;
+                    _activeAnimation = currentAnimation;
+                    _activeSeconds = 0f;
+                    _exitInvalidSeconds = 0f;
+                    _state = "Kissing (AlwaysKiss) / position changed";
+                    _decision = "continued " + previousAnimation + " -> " + currentAnimation +
+                        " without spatial checks";
+                    _log.LogInfo("AutoKiss continued AlwaysKiss across position/animation change: " +
+                        previousAnimation + " -> " + currentAnimation);
+                }
+                else if (_config.ContinueAcrossPositionChanges.Value &&
                     IsPositionChangeContinuationCondition(sample, out continuationReason))
                 {
                     string previousAnimation = _activeAnimation;
@@ -352,6 +412,14 @@ namespace AutoKiss
             {
                 StopActive(maintainReason, false);
                 StartCooldown();
+                return;
+            }
+
+            if (alwaysKiss)
+            {
+                _exitInvalidSeconds = 0f;
+                _state = "Kissing (AlwaysKiss)";
+                _decision = "camera/proximity conditions bypassed";
                 return;
             }
 
@@ -600,6 +668,16 @@ namespace AutoKiss
             return true;
         }
 
+        private bool TryResumeAlwaysAfterContextChange()
+        {
+            bool started = StartKiss("AlwaysKiss immediate resume after H-scene context change", true);
+            if (started)
+            {
+                _log.LogInfo("AutoKiss immediately resumed AlwaysKiss after H-scene context change.");
+            }
+            return started;
+        }
+
         private void UpdateDetectionDistances(DiagnosticSample sample)
         {
             _effectiveDistance = GetTriggerDistance(sample, out _distanceMetric);
@@ -647,7 +725,7 @@ namespace AutoKiss
 
         // Starting the bridge is the only point where the state machine acquires game-side kiss
         // ownership. Failure leaves the controller armed and records the bridge reason.
-        private void StartKiss(string trigger)
+        private bool StartKiss(string trigger, bool alwaysKiss)
         {
             string startReason;
             if (_bridge.Start(true, out startReason))
@@ -656,18 +734,23 @@ namespace AutoKiss
                 _activeAnimation = _bridge.AnimationName;
                 _activeSeconds = 0f;
                 _startCount++;
-                _state = "Kissing";
+                _state = alwaysKiss ? "Kissing (AlwaysKiss)" : "Kissing";
                 _decision = trigger + ": " + startReason;
                 _candidateSeconds = 0f;
                 _exitInvalidSeconds = 0f;
+                _alwaysKissRetrySeconds = 0f;
+                return true;
             }
-            else
+
+            if (alwaysKiss)
             {
-                _state = "Blocked";
-                _decision = "start failed: " + startReason;
-                ResetCandidate();
-                StartCooldown();
+                _alwaysKissRetrySeconds = 0.10f;
             }
+            _state = alwaysKiss ? "AlwaysKiss / blocked" : "Blocked";
+            _decision = "start failed: " + startReason;
+            ResetCandidate();
+            StartCooldown();
+            return false;
         }
 
         private static bool IsUsableDistance(float value)
@@ -691,6 +774,7 @@ namespace AutoKiss
         {
             _candidateSeconds = 0f;
             _exitInvalidSeconds = 0f;
+            _alwaysKissRetrySeconds = 0f;
             _activeAnimation = "-";
             _activeSeconds = 0f;
         }

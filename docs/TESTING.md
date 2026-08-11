@@ -12,7 +12,7 @@ Run the relevant checklist before publishing a release archive.
 ## Basic loading
 
 - Launch the target game with only the matching AutoKiss DLL.
-- Confirm `AutoKiss v0.1.2 loaded` in `BepInEx/LogOutput.log`.
+- Confirm `AutoKiss v0.2.0 loaded` in `BepInEx/LogOutput.log`.
 - Confirm the expected configuration filename.
 - Confirm that `Enabled = false` releases plugin-owned kiss and gaze state.
 
@@ -58,6 +58,18 @@ Run the relevant checklist before publishing a release archive.
 - Keep both mouths at nearly the same apparent distance and confirm the selection does not rapidly oscillate.
 - Repeat with `UseWorldDistance` both disabled and enabled.
 - Confirm that a target switch releases any AutoKiss-owned active kiss before re-arming against the new mouth.
+
+## AlwaysKiss
+
+- Set `AlwaysKiss = true` while leaving `AutoKissEnabled = true`.
+- In each enabled mode (Aibu, Houshi, Sonyu), confirm a kiss starts without moving the camera toward the female mouth.
+- Move the camera far away, behind the character, outside the viewport, and through large FOV changes; confirm the kiss remains active.
+- Change positions/animations and confirm the kiss remains active or is immediately reacquired after the game replaces the H action context, without requiring the proximity start envelope.
+- Disable one of the per-mode settings and confirm AlwaysKiss does not start or maintain a kiss in that mode.
+- In a multi-female scene, confirm the game-side kiss remains associated with the H scene's primary `hand` / `lstFemale[0]` female and does not switch merely because the camera moves closer to another woman.
+- Set `AutoKissEnabled = false` while `AlwaysKiss = true` and confirm the automatic kiss stops; `AlwaysKiss` is not an independent master switch.
+- Set `AlwaysKiss = false` again and confirm normal proximity entry/exit behavior returns.
+- Exercise all four `FinishDuringAutoKiss` policies. For `AllowFinishAndStopKiss`, confirm AutoKiss reacquires the kiss after the finish sequence becomes safe again.
 
 ## Finish policies
 
