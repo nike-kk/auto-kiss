@@ -1,4 +1,4 @@
-# Architecture
+﻿# Architecture
 
 AutoKiss is organized around a small number of runtime responsibilities. The code avoids direct references to `Assembly-CSharp.dll`; game types are resolved through tolerant reflection so the same source tree can support KK and KKS.
 
@@ -168,3 +168,14 @@ These exclusions keep the plugin focused and reduce conflict with specialized H-
 ### Settings UI input ownership
 
 `InputUiGate` gives both BepInEx Configuration Manager and the game's own `Config` scene priority over AutoKiss. Configuration Manager remains an optional reflection-only integration whose instance and `DisplayingWindow` property are cached. The game settings UI is detected cheaply through Unity `SceneManager` using the standard `Config` scene name. Entering either UI releases a plugin-owned kiss and suppresses new acquisition/resume; a `0.25 s` release grace bridges Configuration Manager → game Config and Config → H-scene transitions. This avoids recurring scene-wide object scans and prevents dedicated Aibu mouth startup from fighting either UI for `GameCursor`, cursor lock, or keyboard input.
+## H-scene flow automation
+
+`HSceneFlowController` owns one-shot H-scene progression policy. It captures the initial resolved H mode, pauses the Aibu delay while settings UI owns input, cancels the delayed transition if the user leaves Aibu, and suppresses new automatic kiss acquisition briefly while a Sonyu change settles.
+
+`HSceneTransitionBridge` caches the active `HSceneProc`, `HFlag`, usable animation lists, and the game's animation-change entry points. Concrete selector choices resolve by the selected Sonyu animation ID from the already-filtered `lstUseAnimInfo[2]` list, so game availability/release restrictions remain authoritative. The special `Missionary / 正常位 (Auto)` choice resolves by the live animation name instead of assuming that KK and KKS assign the same numeric ID; `First Available` selects the first currently usable Sonyu entry. `HSceneFlowPatchGate` retains KK's known `appointAction = 4` startup shortcut only on KK. KKS deliberately avoids that numeric assumption and queues the selected live Sonyu candidate after H initialization through the same `selectAnimationListInfo` state consumed by the vanilla H-scene controller.
+
+`SonyuPositionCatalog` uses game-specific catalog loaders. KK reads the tab-separated `AnimationInfo_02` text data. KKS reads `AnimationInfoData` assets from the `h/list/` bundles, applying `AssetBundleCheck.IsFile` and `HFlag.BundleCheck` before loading them, matching the KKS animation-data model used by established modding utilities. The catalog is supplemented from `HSceneProc.lstAnimInfo[2]` / `lstUseAnimInfo[2]` when a scene is available, persisted as an ID/name cache in the BepInEx config directory for future launches, and never scanned per frame. The current `lstUseAnimInfo[2]` IDs are tracked separately as transient H-point availability metadata so the selector can distinguish installed positions from positions usable at the current location. `SonyuPositionSelector` keeps concrete selections as integer IDs plus two negative AutoKiss-only sentinel values and presents the discovered names through Configuration Manager's optional `CustomDrawer` hook.
+
+The flow layer does not change `HFlag.mode` directly and does not construct H animation state itself. Before a timed transition, `AutoKissSession` releases any plugin-owned kiss, then lets the vanilla H-scene controller perform animation, camera, HandCtrl, IK, and position cleanup/reinitialization.
+
+H-scene flow remains independent from `AutoKissEnabled`. When only flow automation is active, the session performs H-controller detection but intentionally skips camera and female-mouth discovery to preserve the no-periodic-scan performance rules introduced in v0.1.2.

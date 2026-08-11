@@ -19,6 +19,7 @@ namespace AutoKiss
         private readonly DesktopCameraResolver _cameraResolver;
         private readonly ProximityCalculator _proximityCalculator;
         private readonly InputUiGate _inputUiGate;
+        private readonly HSceneFlowController _hSceneFlow;
         private readonly CompatibilityManager _compatibility;
         private readonly ProximityKissController _kissController;
         private readonly VisualEnhancementDriver _visualDriver;
@@ -54,6 +55,7 @@ namespace AutoKiss
             _cameraResolver = new DesktopCameraResolver(log);
             _proximityCalculator = new ProximityCalculator();
             _inputUiGate = new InputUiGate();
+            _hSceneFlow = new HSceneFlowController(config, log);
             _compatibility = new CompatibilityManager(config, log);
             _kissController = new ProximityKissController(config, log, _compatibility);
             _visualDriver = new VisualEnhancementDriver(config, log);
@@ -104,8 +106,9 @@ namespace AutoKiss
 
             bool diagnosticsNeedRuntimeData = _config.DebugMode.Value &&
                 (_overlayVisible || _config.LogSamples.Value);
-            bool runtimeNeedsRuntimeData = _kissController.RuntimeEnabled || _kissController.ActionActive;
-            bool needsRuntimeData = diagnosticsNeedRuntimeData || runtimeNeedsRuntimeData;
+            bool kissNeedsRuntimeData = diagnosticsNeedRuntimeData ||
+                _kissController.RuntimeEnabled || _kissController.ActionActive;
+            bool needsRuntimeData = kissNeedsRuntimeData || _hSceneFlow.RuntimeEnabled;
 
             string sceneName = RuntimeUtil.GetActiveSceneName();
             if (!String.Equals(sceneName, _lastSceneName, StringComparison.Ordinal))
@@ -114,6 +117,7 @@ namespace AutoKiss
                 _sceneScanTimer = 0f;
                 _cameraScanTimer = 0f;
                 _hSceneDetector.Invalidate();
+                _hSceneFlow.Invalidate();
                 _femaleResolver.Invalidate();
                 _cameraResolver.Invalidate();
                 _targets.Clear();
@@ -136,13 +140,54 @@ namespace AutoKiss
             if (_sceneScanTimer <= 0f)
             {
                 _sceneScanTimer = Mathf.Max(0.10f, _config.ScanIntervalSeconds.Value);
-                RefreshSceneAndTargets(true);
+                RefreshSceneAndTargets(kissNeedsRuntimeData);
             }
 
             if (!_isHScene || _isVrScene)
             {
                 _sample = DiagnosticSample.Empty;
                 _kissController.Tick(_isHScene, _isVrScene, _sample, deltaTime);
+                return;
+            }
+
+            // H-scene flow automation is independent from kiss enablement. If a transition is due,
+            // release plugin-owned Aibu input first, then queue the vanilla Sonyu position change.
+            string flowRequestReason;
+            bool flowRequested = _hSceneFlow.Tick(
+                true, false, inputUiBlocked, deltaTime, out flowRequestReason);
+            if (flowRequested)
+            {
+                if (_kissController.ActionActive)
+                {
+                    _kissController.ForceStop("H-scene flow transition: " + flowRequestReason);
+                }
+
+                string flowResult;
+                if (_hSceneFlow.TryTransitionToSonyu(flowRequestReason, out flowResult))
+                {
+                    // Force prompt validation of target/camera/HandCtrl context after the game's
+                    // animation change instead of waiting for stale scan timers.
+                    _sceneScanTimer = 0f;
+                    _cameraScanTimer = 0f;
+                    _femaleResolver.Invalidate();
+                    _proximityCalculator.Reset();
+                }
+            }
+
+            bool flowSuppressesKiss = _hSceneFlow.SuppressAutomaticKissStart;
+            _kissController.SetAutomaticStartSuppressed(
+                inputUiBlocked || flowSuppressesKiss,
+                inputUiBlocked
+                    ? inputUiReason + "; automatic kiss start deferred"
+                    : (flowSuppressesKiss ? "H-scene Sonyu transition is settling" : ""));
+
+            // When only H-scene flow automation is enabled, stop here. This preserves the v0.1.2
+            // performance rule: do not resolve cameras/female targets unless kiss or diagnostics
+            // actually consume them.
+            if (!kissNeedsRuntimeData)
+            {
+                _sample = DiagnosticSample.Empty;
+                _kissController.Tick(true, false, _sample, deltaTime);
                 return;
             }
 
@@ -244,6 +289,7 @@ namespace AutoKiss
             _config.DebugMode.SettingChanged -= OnDebugSettingsChanged;
             _config.Overlay.SettingChanged -= OnDebugSettingsChanged;
             _visualDriver.Dispose();
+            _hSceneFlow.Dispose();
             _kissController.Dispose();
             _overlay.Dispose();
             ResetRuntimeState(false);
@@ -326,6 +372,14 @@ namespace AutoKiss
             _isHScene = detection.IsHScene;
             _isVrScene = detection.IsVrScene;
             _hControllerName = detection.ControllerIdentity;
+            if (_isHScene && !_isVrScene)
+            {
+                _hSceneFlow.Bind(detection.Controller);
+            }
+            else
+            {
+                _hSceneFlow.Invalidate();
+            }
 
             bool enteredDesktopHScene = _isHScene && !_isVrScene && (!wasHScene || wasVrScene);
             if (enteredDesktopHScene)
@@ -497,6 +551,7 @@ namespace AutoKiss
                 _isVrScene = false;
                 _hControllerName = "-";
                 _hSceneDetector.Invalidate();
+                _hSceneFlow.Invalidate();
             }
         }
 

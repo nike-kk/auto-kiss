@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="15.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <Import Project="$(MSBuildToolsPath)\Microsoft.Common.props" Condition="Exists('$(MSBuildToolsPath)\Microsoft.Common.props')" />
 
@@ -95,6 +95,10 @@
     <Compile Include="Runtime\DesktopCameraResolver.cs" />
     <Compile Include="Runtime\RuntimeUtil.cs" />
     <Compile Include="Runtime\InputUiGate.cs" />
+    <Compile Include="Runtime\HSceneFlowPatchGate.cs" />
+    <Compile Include="Runtime\SonyuPositionCatalog.cs" />
+    <Compile Include="Runtime\HSceneTransitionBridge.cs" />
+    <Compile Include="Runtime\HSceneFlowController.cs" />
     <Compile Include="Runtime\ReflectionAccess.cs" />
     <Compile Include="Runtime\KissPatchGate.cs" />
     <Compile Include="Runtime\HarmonyPatchCompat.cs" />

@@ -38,6 +38,13 @@ namespace AutoKiss
         SensibleH = 2
     }
 
+    // Selects what to do when the preferred Sonyu position is unavailable in the current context.
+    internal enum SonyuPositionFallback
+    {
+        FirstAvailableSonyu = 0,
+        DoNotTransition = 1
+    }
+
     // BepInEx entry point. The component forwards Unity lifecycle events to a single AutoKissSession.
     [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
     public sealed class Plugin : BaseUnityPlugin
@@ -48,7 +55,7 @@ namespace AutoKiss
         public const string PluginGuid = "com.autokiss.kk";
 #endif
         public const string PluginName = "AutoKiss";
-        public const string PluginVersion = "0.3.0";
+        public const string PluginVersion = "0.4.0";
 
         // One session owns all mutable runtime state. Keeping it behind the plugin entry point
         // makes Unity lifecycle cleanup predictable when the plugin or scene is unloaded.
@@ -64,9 +71,9 @@ namespace AutoKiss
             _session = new AutoKissSession(Settings, Logger);
 
 #if KKS
-            Logger.LogInfo("AutoKiss v0.3.0 loaded for Koikatsu Sunshine.");
+            Logger.LogInfo("AutoKiss v0.4.0 loaded for Koikatsu Sunshine.");
 #else
-            Logger.LogInfo("AutoKiss v0.3.0 loaded for Koikatsu.");
+            Logger.LogInfo("AutoKiss v0.4.0 loaded for Koikatsu.");
 #endif
         }
 
@@ -110,14 +117,15 @@ namespace AutoKiss
     {
         private const string GeneralSection = "01 - General";
         private const string ModesSection = "02 - Modes";
-        private const string DistanceSection = "03 - Distance";
-        private const string DetectionSection = "04 - Detection";
-        private const string FinishSection = "05 - Finish actions";
-        private const string AibuSection = "06 - Aibu";
-        private const string GazeSection = "07 - Gaze and eyes";
-        private const string CompatibilitySection = "08 - Compatibility";
-        private const string ShortcutsSection = "09 - Shortcuts";
-        private const string DebugSection = "10 - Debug";
+        private const string HSceneFlowSection = "03 - H scene flow";
+        private const string FinishSection = "04 - Finish actions";
+        private const string DistanceSection = "05 - Distance";
+        private const string DetectionSection = "06 - Detection";
+        private const string AibuSection = "07 - Aibu";
+        private const string GazeSection = "08 - Gaze and eyes";
+        private const string CompatibilitySection = "09 - Compatibility";
+        private const string ShortcutsSection = "10 - Shortcuts";
+        private const string DebugSection = "11 - Debug";
 
         private readonly ManualLogSource _log;
         private readonly List<ConfigurationManagerAttributes> _debugAttributes = new List<ConfigurationManagerAttributes>();
@@ -130,6 +138,12 @@ namespace AutoKiss
         internal readonly ConfigEntry<bool> EnableInAibu;
         internal readonly ConfigEntry<bool> EnableInHoushi;
         internal readonly ConfigEntry<bool> EnableInSonyu;
+
+        internal readonly ConfigEntry<bool> StartHSceneInSonyu;
+        internal readonly ConfigEntry<bool> AutoTransitionAibuToSonyu;
+        internal readonly ConfigEntry<float> AibuToSonyuDelaySeconds;
+        internal readonly ConfigEntry<int> SonyuTargetPosition;
+        internal readonly ConfigEntry<SonyuPositionFallback> SonyuPositionFallback;
 
         internal readonly ConfigEntry<bool> UseWorldDistance;
         internal readonly ConfigEntry<float> StartDistance;
@@ -196,6 +210,7 @@ namespace AutoKiss
         internal PluginConfig(ConfigFile config, ManualLogSource log)
         {
             _log = log;
+            SonyuPositionCatalog.InitializeCache(config == null ? null : config.ConfigFilePath, log);
 
             // General switches are evaluated before any scene-specific work.
             Enabled = Bind(config, GeneralSection, "Enabled", true,
@@ -216,6 +231,21 @@ namespace AutoKiss
                 "Allow automatic kissing in Houshi modes. Disabled by default.", 890);
             EnableInSonyu = Bind(config, ModesSection, "EnableInSonyu", true,
                 "Allow automatic kissing in Sonyu modes.", 880);
+
+            // H-scene flow automation is independent from kiss enablement. It changes only the
+            // initial/next H position and then lets the normal AutoKiss state machine react to the
+            // resulting mode.
+            StartHSceneInSonyu = Bind(config, HSceneFlowSection, "StartHSceneInSonyu", false,
+                "Start eligible normal one-to-one H scenes in Sonyu instead of the game's default initial mode. Special, multi-partner, masturbation, lesbian, and peeping contexts are left unchanged.", 860);
+            AutoTransitionAibuToSonyu = Bind(config, HSceneFlowSection, "AutoTransitionAibuToSonyu", false,
+                "When an eligible H scene actually starts in Aibu, change to Sonyu once after the configured delay. Leaving Aibu before the timer expires cancels the transition for that H scene.", 850);
+            AibuToSonyuDelaySeconds = Bind(config, HSceneFlowSection, "AibuToSonyuDelaySeconds", 10.0f,
+                "Seconds to remain in the initial Aibu mode before AutoTransitionAibuToSonyu requests Sonyu. The timer pauses while a settings UI has input priority.", 840, false, new AcceptableValueRange<float>(0.0f, 300.0f));
+            SonyuTargetPosition = Bind(config, HSceneFlowSection, "SonyuTargetPositionId", SonyuPositionCatalog.MissionaryAutoId,
+                "Preferred Sonyu position for automatic H-scene flow. Use the selector to choose from the installed game's Sonyu catalog. Missionary / 正常位 is resolved by name at runtime so KK and KKS do not depend on the same numeric ID. Concrete positions still obey the current H point's availability restrictions; the selector marks availability while an H scene is active, and SonyuPositionFallback decides what happens when the selection is unavailable.", 830, false, null,
+                delegate(ConfigEntryBase entry) { SonyuPositionSelector.Draw(entry, _log); }, "SonyuTargetPosition");
+            SonyuPositionFallback = Bind(config, HSceneFlowSection, "SonyuPositionFallback", AutoKiss.SonyuPositionFallback.FirstAvailableSonyu,
+                "Choose whether H-scene flow may use the first available Sonyu position when the preferred position is unavailable.", 820);
 
             // Distance settings define the physical/optical envelope. Optical distance is the
             // default because camera mods commonly change FOV without moving the Camera transform.
@@ -362,13 +392,16 @@ namespace AutoKiss
             string description,
             int order,
             bool debugOnly = false,
-            AcceptableValueBase acceptableValues = null)
+            AcceptableValueBase acceptableValues = null,
+            Action<ConfigEntryBase> customDrawer = null,
+            string displayName = null)
         {
             ConfigurationManagerAttributes attributes = new ConfigurationManagerAttributes
             {
                 Order = order,
                 Browsable = !debugOnly || (DebugMode != null && DebugMode.Value),
-                DispName = key
+                DispName = String.IsNullOrEmpty(displayName) ? key : displayName,
+                CustomDrawer = customDrawer
             };
 
             if (debugOnly)

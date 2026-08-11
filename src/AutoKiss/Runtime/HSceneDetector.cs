@@ -14,6 +14,7 @@ namespace AutoKiss
         internal bool IsHScene;
         internal bool IsVrScene;
         internal string ControllerIdentity = "-";
+        internal MonoBehaviour Controller;
     }
 
     // Finds the active normal H-scene controller without taking a compile-time dependency on game assemblies.
@@ -114,6 +115,7 @@ namespace AutoKiss
             result.ControllerIdentity = result.IsVrScene
                 ? vrIdentity
                 : (result.IsHScene ? bestHIdentity : "-");
+            result.Controller = result.IsVrScene ? vrController : (result.IsHScene ? bestHController : null);
 
             if (result.IsVrScene)
             {
@@ -137,6 +139,7 @@ namespace AutoKiss
             result.IsVrScene = _cachedIsVr;
             result.IsHScene = !_cachedIsVr;
             result.ControllerIdentity = _cachedIdentity;
+            result.Controller = _cachedController;
             return result;
         }
 

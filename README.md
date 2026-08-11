@@ -1,10 +1,10 @@
-﻿# AutoKiss
+# AutoKiss
 
 AutoKiss is a BepInEx 5 plugin for **Koikatsu (KK)** and **Koikatsu Sunshine (KKS)**. In non-VR H scenes, it can start the game's kiss action from camera-to-mouth proximity or keep automatic kiss ownership active independently of camera position with the optional `AlwaysKiss` mode.
 
 The plugin owns proximity detection, mode filtering, finish-action policy, and its runtime state machine. The game-side kiss action can use AutoKiss's built-in engine or SensibleH as an optional fallback/provider.
 
-> **Version:** `0.3.0`
+> **Version:** `0.4.0`
 
 Japanese: [README.ja.md](README.ja.md)  
 Simplified Chinese: [README.zh-CN.md](README.zh-CN.md)
@@ -13,25 +13,28 @@ Simplified Chinese: [README.zh-CN.md](README.zh-CN.md)
 
 | Game | Plugin DLL | Release archive |
 | --- | --- | --- |
-| Koikatsu | `KK_AutoKiss.dll` | `AutoKiss_v0.3.0_KK.zip` |
-| Koikatsu Sunshine | `KKS_AutoKiss.dll` | `AutoKiss_v0.3.0_KKS.zip` |
+| Koikatsu | `KK_AutoKiss.dll` | `AutoKiss_v0.4.0_KK.zip` |
+| Koikatsu Sunshine | `KKS_AutoKiss.dll` | `AutoKiss_v0.4.0_KKS.zip` |
 
 KK and KKS use separate builds. Install only the DLL for the target game.
 
 ## Features
 
 - Starts kisses from camera-to-mouth proximity in normal, non-VR H scenes.
-- Optional `AlwaysKiss` mode bypasses camera position, viewport, angle, and distance entry/exit conditions. Aibu can independently use the game's dedicated kiss mode via `UseAibuKissMode`.
-- In multi-partner scenes, proximity mode follows the visible female mouth that is meaningfully closer to the camera; `AlwaysKiss` follows the H scene's primary female partner.
+- Enables optional `AlwaysKiss` mode to bypass camera position, viewport, angle, and distance entry/exit conditions while letting Aibu independently use the game's dedicated kiss mode via `UseAibuKissMode`.
+- Selects the visibly closer female mouth in multi-partner proximity mode while keeping `AlwaysKiss` on the H scene's primary female partner.
 - Uses FOV-aware optical distance by default for better behavior with camera mods.
-- Can optionally include world-space distance in proximity decisions.
+- Includes optional world-space distance in proximity decisions.
 - Supports independent enable/disable settings for Aibu, Houshi, and Sonyu.
-- `UseAibuKissMode = true` uses the game's dedicated Aibu kiss camera and held mouth action. Turning it off uses the generic AutoKiss trigger path instead. The setting is in `01 - General`, immediately below `AlwaysKiss`.
+- Uses the game's dedicated Aibu kiss camera and held mouth action when `UseAibuKissMode = true`, or the generic AutoKiss trigger path when it is disabled.
+- Starts eligible normal one-to-one H scenes in Sonyu when `StartHSceneInSonyu` is enabled.
+- Transitions eligible H scenes that start in Aibu to Sonyu after a configurable delay when `AutoTransitionAibuToSonyu` is enabled.
+- Discovers selectable Sonyu positions from the installed game catalog and applies the chosen position, with `Missionary / normal position`, `First Available`, and fallback behavior.
 - Provides four policies for finish actions during AutoKiss.
-- Can continue or immediately resume AutoKiss after position changes when the new position still satisfies the start conditions.
-- Can restore an interrupted Aibu item after a plugin-owned kiss.
+- Continues or immediately resumes AutoKiss after position changes when the new position still satisfies the start conditions.
+- Restores an interrupted Aibu item after a plugin-owned kiss when configured.
 - Supports SensibleH as an optional kiss engine and gaze provider.
-- Can control neck target, eye target, blinking, and eye openness when AutoKiss owns gaze.
+- Controls neck target, eye target, blinking, and eye openness when AutoKiss owns gaze.
 - Includes optional debug logging and an on-screen diagnostics overlay.
 
 AutoKiss does not implement tongue animation, forced French kiss, mouth blend-shape animation, or saliva effects.
@@ -81,6 +84,10 @@ KKS: BepInEx/config/com.autokiss.kks.cfg
 - AlwaysKiss: disabled
 - Aibu: disabled
 - Use Aibu kiss mode: enabled
+- Start H scene in Sonyu: disabled
+- Auto-transition initial Aibu to Sonyu: disabled
+- Aibu-to-Sonyu delay: `10 s`
+- Sonyu target position: `Missionary / normal position (Auto)`
 - Houshi: disabled
 - Sonyu: enabled
 - Start distance: `0.20 m`
@@ -103,14 +110,15 @@ Settings are grouped in functional order:
 
 1. General
 2. Modes
-3. Distance
-4. Detection
-5. Finish actions
-6. Aibu
-7. Gaze and eyes
-8. Compatibility
-9. Shortcuts
-10. Debug
+3. H scene flow (`03 - H scene flow`)
+4. Finish actions
+5. Distance
+6. Detection
+7. Aibu
+8. Gaze and eyes
+9. Compatibility
+10. Shortcuts
+11. Debug
 
 Debug-only settings are hidden unless `DebugMode` is enabled. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for the complete reference.
 
@@ -149,8 +157,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\build-all.ps1"
 Output:
 
 ```text
-dist/AutoKiss_v0.3.0_KK.zip
-dist/AutoKiss_v0.3.0_KKS.zip
+dist/AutoKiss_v0.4.0_KK.zip
+dist/AutoKiss_v0.4.0_KKS.zip
 dist/SHA256SUMS.txt
 ```
 

@@ -1,4 +1,4 @@
-# Test Checklist
+﻿# Test Checklist
 
 Run the relevant checklist before publishing a release archive.
 
@@ -12,7 +12,7 @@ Run the relevant checklist before publishing a release archive.
 ## Basic loading
 
 - Launch the target game with only the matching AutoKiss DLL.
-- Confirm `AutoKiss v0.3.0 loaded` in `BepInEx/LogOutput.log`.
+- Confirm `AutoKiss v0.4.0 loaded` in `BepInEx/LogOutput.log`.
 - Confirm the expected configuration filename.
 - Confirm that `Enabled = false` releases plugin-owned kiss and gaze state.
 
@@ -22,6 +22,24 @@ Run the relevant checklist before publishing a release archive.
 - Houshi disabled by default.
 - Sonyu enabled by default.
 - Verify each mode after toggling its setting.
+
+## H-scene flow automation
+
+Test on both KK and KKS where possible.
+
+- Leave both flow options disabled and confirm the game's original H-scene start mode/position is unchanged.
+- Open Configuration Manager and confirm `SonyuTargetPosition` offers `Missionary / 正常位 (Auto)`, `First Available`, and the Sonyu positions discovered from the installed game, with concrete entries carrying `[ID n]` labels. On a fresh KKS install the asset catalog may not be ready before the first H scene; enter one H scene, confirm the list is discovered, restart KKS, and confirm the cached names are available immediately and the saved concrete ID is no longer shown as Unknown. During an H scene, confirm `[+]` / `[-]` markers reflect current H-point availability.
+- Enable `StartHSceneInSonyu` with `SonyuTargetPosition = Missionary / 正常位 (Auto)`; enter an eligible normal one-to-one H scene and confirm the selected live missionary candidate is used without relying on KK's numeric ID mapping.
+- Select at least one different discovered Sonyu ID and confirm both start-in-Sonyu and delayed Aibu-to-Sonyu target that position when it is usable in the current context.
+- Select `First Available` and confirm the first currently usable Sonyu entry is chosen.
+- Repeat with a selected ID that is unavailable in the current context and confirm `SonyuPositionFallback = FirstAvailableSonyu` selects another usable Sonyu position instead of breaking H initialization.
+- Set `SonyuPositionFallback = DoNotTransition` with an unavailable selected ID and confirm the original game-selected mode remains usable.
+- Enable `AutoTransitionAibuToSonyu`, disable `StartHSceneInSonyu`, start an eligible H scene in Aibu, and confirm it changes to Sonyu once after approximately `AibuToSonyuDelaySeconds` (default `10 s`).
+- Leave Aibu manually before the delay expires and confirm the one-shot transition is cancelled for that H scene, including after returning to Aibu.
+- Open Configuration Manager or the game's Config scene while the Aibu timer is running; confirm the timer pauses and the transition does not occur behind the settings UI.
+- Enable Aibu, `UseAibuKissMode`, `AlwaysKiss`, and `AutoTransitionAibuToSonyu`; start in Aibu and confirm AutoKiss releases the dedicated Aibu kiss/input state before the Sonyu transition, then can reacquire a Sonyu kiss after the transition settles.
+- Confirm multi-female/3P, masturbation, lesbian, peeping, and other contexts without a normal one-to-one Sonyu candidate are not forcibly rewritten into ordinary Sonyu.
+- Set `AutoKissEnabled = false` while leaving one H-scene flow feature enabled and confirm the flow feature still works without periodic camera/female-target discovery.
 
 ## Distance behavior
 
@@ -155,3 +173,5 @@ Test this on both KK and KKS.
 - Confirm the diagnostics overlay is initially disabled.
 - Confirm debug-only entries are hidden when Debug Mode is disabled.
 - Confirm no snapshot file is created.
+
+- Select a concrete Sonyu position marked `[-]` at the current H point with `SonyuPositionFallback = FirstAvailableSonyu`; confirm the log explicitly reports that the preferred position was unavailable and identifies the fallback position. Then select a `[+]` position and confirm that exact ID is queued.

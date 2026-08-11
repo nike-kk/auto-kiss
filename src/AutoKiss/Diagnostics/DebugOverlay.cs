@@ -26,7 +26,7 @@ namespace AutoKiss
             GUI.Box(rect, GUIContent.none, _boxStyle);
 
             GUILayout.BeginArea(new Rect(rect.x + 12f, rect.y + 8f, rect.width - 24f, rect.height - 16f));
-            GUILayout.Label("AutoKiss v0.3.0 — diagnostics", _headerStyle);
+            GUILayout.Label("AutoKiss v0.4.0 — diagnostics", _headerStyle);
             GUILayout.Label("AlwaysKiss defaults to K; other shortcuts are unassigned. Configure diagnostic keys in Debug Mode.", _labelStyle);
             GUILayout.Label("SensibleH activity and ownership are resolved at runtime. AutoKiss does not control tongue or FrenchKiss effects.", _labelStyle);
 

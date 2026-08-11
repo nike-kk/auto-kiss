@@ -144,7 +144,7 @@ Copy-Item -Force (Join-Path $root 'README.ja.md') (Join-Path $packageRoot 'READM
 Copy-Item -Force (Join-Path $root 'README.zh-CN.md') (Join-Path $packageRoot 'README.zh-CN.md')
 Copy-Item -Force (Join-Path $root 'LICENSE') (Join-Path $packageRoot 'LICENSE')
 
-$zipPath = Join-Path $root "dist\AutoKiss_v0.3.0_$Target.zip"
+$zipPath = Join-Path $root "dist\AutoKiss_v0.4.0_$Target.zip"
 if (Test-Path $zipPath) {
     Remove-Item -Force $zipPath
 }

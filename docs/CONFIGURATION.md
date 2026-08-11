@@ -7,6 +7,8 @@ KK:  BepInEx/config/com.autokiss.kk.cfg
 KKS: BepInEx/config/com.autokiss.kks.cfg
 ```
 
+The section numbering is finalized as `01` through `11`, with H-scene flow at `03` and finish-action policy immediately after it at `04`. Earlier v0.4.0 test builds used different section names; those old section entries are not migrated.
+
 ## 01 - General
 
 | Setting | Default | Description |
@@ -31,24 +33,27 @@ In multi-partner scenes, `AlwaysKiss` stays on the H scene's primary `hand` / `l
 
 Aibu is disabled by default because `UseAibuKissMode = true` together with `AlwaysKiss = true` can keep the dedicated Aibu kiss camera/input state active continuously. If normal H-scene controls become unavailable, press `F1` to open Configuration Manager or use `ToggleAlwaysKissKey` (`K` by default) to turn `AlwaysKiss` off.
 
-## 03 - Distance
+## 03 - H scene flow
 
 | Setting | Default | Description |
 | --- | ---: | --- |
-| `UseWorldDistance` | `false` | Includes world-space distance in trigger decisions. |
-| `StartDistance` | `0.20` | Maximum distance that may begin a kiss. |
-| `EndDistance` | `0.40` | Distance threshold used while an active kiss is evaluated. |
-| `ReferenceFov` | `60` | Reference vertical FOV for optical distance. |
+| `StartHSceneInSonyu` | `false` | Starts eligible normal one-to-one H scenes in Sonyu instead of the game-selected initial mode. |
+| `AutoTransitionAibuToSonyu` | `false` | If an eligible H scene actually starts in Aibu, requests one Sonyu transition after the configured delay. |
+| `AibuToSonyuDelaySeconds` | `10.0` | Delay before the one-shot initial Aibu → Sonyu transition. The timer pauses while settings UI owns input. |
+| `SonyuTargetPosition` | `Missionary / 正常位 (Auto)` | Selects the preferred Sonyu position. Configuration Manager discovers the installed game catalog and shows concrete entries with `[ID n]`. The auto missionary choice is resolved by name at runtime rather than assuming that KK and KKS share one ID. |
+| `SonyuPositionFallback` | `FirstAvailableSonyu` | Uses the first available Sonyu position when the preferred candidate is unavailable. `DoNotTransition` cancels instead. |
 
-With `UseWorldDistance = false`, AutoKiss uses optical distance. With it enabled, AutoKiss uses the smaller valid value of world and optical distance for entry and continuation.
+H-scene flow is independent from `AutoKissEnabled` and from the Aibu/Houshi/Sonyu kiss-enable switches. It changes the game H mode/position; after the vanilla transition settles, the ordinary AutoKiss policy decides whether to kiss in the resulting mode.
 
-## 04 - Detection
+`SonyuTargetPosition` is displayed through a dynamic selector. Internally, the concrete position choices use the game's Sonyu animation IDs, while two negative AutoKiss-only values represent `Missionary / 正常位 (Auto)` and `First Available`. The config-file key is `SonyuTargetPositionId`; Configuration Manager displays it as `SonyuTargetPosition`. KK reads the tab-separated `AnimationInfo_02` list, while KKS reads its `AnimationInfoData` assets through the same asset-bundle checks used by the game. H-scene `lstAnimInfo[2]` / `lstUseAnimInfo[2]` data supplements the catalog after a scene is available. The discovered ID/name catalog is cached under the BepInEx config directory so subsequent launches can display saved selections before the first H scene. While an H scene is active, the selector marks positions as currently available or unavailable at that H point; unavailable concrete positions follow `SonyuPositionFallback`. The default missionary choice is matched against the live position name (`正常位` / `Missionary`) so it does not depend on KKS using KK's numeric ID.
 
-This section controls entry hold time, exit grace, cooldown, viewport envelopes, camera depth, angle limits, and continuation across position changes for proximity mode. Spatial settings are ignored while `AlwaysKiss` is active; `CooldownSeconds` is still used after action cleanup/failure to avoid restart loops.
+`StartHSceneInSonyu` uses the game's normal initial-animation selection hook where it is known to be safe. KK may use its vanilla `appointAction = 4` fast path when the resolved target is Sonyu ID 4. KKS does not assume the same numeric mapping and therefore applies the selected live Sonyu candidate immediately after H initialization through the normal position-change path. Special/multi-partner contexts with no normal one-to-one Sonyu candidate are left unchanged.
 
-The default configuration requires a stable entry for `0.25` seconds and allows a brief invalid period before ending a kiss.
+`AutoTransitionAibuToSonyu` is armed only when the H scene's initial resolved mode is Aibu. Leaving Aibu before the timer expires cancels the transition for that H scene; returning to Aibu does not restart the timer. If AutoKiss owns a dedicated Aibu kiss when the transition becomes due, that kiss is released before the game receives the Sonyu position-change request.
 
-## 05 - Finish actions
+When both flow options are enabled, `StartHSceneInSonyu` takes precedence: an eligible scene that successfully starts in Sonyu never arms the Aibu delay timer.
+
+## 04 - Finish actions
 
 `FinishDuringAutoKiss` values:
 
@@ -61,7 +66,24 @@ The default configuration requires a stable entry for `0.25` seconds and allows 
 
 `FinishRequestConfirmSeconds` limits how long an unconfirmed finish edge remains pending. `FinishReturnStableSeconds` controls the stable return period before the finish gate is released.
 
-## 06 - Aibu
+## 05 - Distance
+
+| Setting | Default | Description |
+| --- | ---: | --- |
+| `UseWorldDistance` | `false` | Includes world-space distance in trigger decisions. |
+| `StartDistance` | `0.20` | Maximum distance that may begin a kiss. |
+| `EndDistance` | `0.40` | Distance threshold used while an active kiss is evaluated. |
+| `ReferenceFov` | `60` | Reference vertical FOV for optical distance. |
+
+With `UseWorldDistance = false`, AutoKiss uses optical distance. With it enabled, AutoKiss uses the smaller valid value of world and optical distance for entry and continuation.
+
+## 06 - Detection
+
+This section controls entry hold time, exit grace, cooldown, viewport envelopes, camera depth, angle limits, and continuation across position changes for proximity mode. Spatial settings are ignored while `AlwaysKiss` is active; `CooldownSeconds` is still used after action cleanup/failure to avoid restart loops.
+
+The default configuration requires a stable entry for `0.25` seconds and allows a brief invalid period before ending a kiss.
+
+## 07 - Aibu
 
 | Setting | Default | Description |
 | --- | ---: | --- |
@@ -74,13 +96,13 @@ With `UseAibuKissMode = true` (the default), AutoKiss enters the game's native `
 
 This setting is independent of `AlwaysKiss`: `AlwaysKiss` controls spatial entry/exit ownership, while `UseAibuKissMode` chooses the Aibu-specific game-side kiss implementation. The recovery path remains conservative and restores only the captured item when the same H-scene context remains valid.
 
-## 07 - Gaze and eyes
+## 08 - Gaze and eyes
 
 Controls optional neck target, eye target, blink, and eye-openness adjustments. These settings are effective only when AutoKiss owns gaze according to `GazeProvider`.
 
 AutoKiss stores and restores only values it owns.
 
-## 08 - Compatibility
+## 09 - Compatibility
 
 ### KissEngineProvider
 
@@ -100,7 +122,7 @@ The automatic-kiss policy (proximity or AlwaysKiss), finish policy, mode filters
 | `AutoKiss` | AutoKiss owns gaze. |
 | `SensibleH` | SensibleH is preferred; AutoKiss is the fallback. |
 
-## 09 - Shortcuts
+## 10 - Shortcuts
 
 `ToggleAlwaysKissKey` defaults to `K`. All other shortcuts default to `Not Set`.
 
@@ -113,7 +135,7 @@ The automatic-kiss policy (proximity or AlwaysKiss), finish policy, mode filters
 | `CycleTargetKey` | Debug Mode only; default `Not Set` |
 | `ManualKissKey` | Debug Mode only; default `Not Set` |
 
-## 10 - Debug
+## 11 - Debug
 
 The section is hidden unless `DebugMode = true`.
 

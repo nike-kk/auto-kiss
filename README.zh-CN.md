@@ -1,10 +1,10 @@
-﻿# AutoKiss
+# AutoKiss
 
 AutoKiss 是面向 **Koikatsu（KK）** 和 **Koikatsu Sunshine（KKS）** 的 BepInEx 5 插件。在普通的非 VR H 场景中，它既可以根据摄像机与嘴部的接近程度启动接吻，也可以通过可选的 `AlwaysKiss` 模式在不考虑摄像机位置的情况下持续保持自动接吻所有权。是否在 Aibu 中使用游戏自带的专用接吻模式（包括专用接吻镜头），由 `UseAibuKissMode` 单独控制。
 
 插件负责距离检测、模式过滤、Finish 动作策略以及 AutoKiss 的运行状态机。游戏侧的接吻动作可以使用 AutoKiss 内置引擎，也可以把 SensibleH 作为可选的后备或显式提供者。
 
-> **版本：** `0.3.0`
+> **版本：** `0.4.0`
 
 English: [README.md](README.md)  
 日本語: [README.ja.md](README.ja.md)
@@ -13,25 +13,28 @@ English: [README.md](README.md)
 
 | 游戏 | 插件 DLL | 发布压缩包 |
 | --- | --- | --- |
-| Koikatsu | `KK_AutoKiss.dll` | `AutoKiss_v0.3.0_KK.zip` |
-| Koikatsu Sunshine | `KKS_AutoKiss.dll` | `AutoKiss_v0.3.0_KKS.zip` |
+| Koikatsu | `KK_AutoKiss.dll` | `AutoKiss_v0.4.0_KK.zip` |
+| Koikatsu Sunshine | `KKS_AutoKiss.dll` | `AutoKiss_v0.4.0_KKS.zip` |
 
 KK 与 KKS 使用不同的构建产物。请只安装与你的游戏对应的 DLL。
 
 ## 功能
 
-- 在普通的非 VR H 场景中，根据摄像机与嘴部的接近程度自动开始接吻。
-- 可选的 `AlwaysKiss` 模式会忽略摄像机位置、是否在画面内、角度和距离的进入／退出条件；是否在 Aibu 中使用游戏自带的专用接吻模式（包括专用接吻镜头），由 `UseAibuKissMode` 单独控制。
-- 在多女性场景中，普通接近模式会跟随明显更靠近摄像机的女性；`AlwaysKiss` 则使用 H 场景当前的主要女性角色。
-- 默认使用考虑 FOV 的 Optical distance，以更好地兼容摄像机 MOD。
-- 可选地在距离判断中加入 World distance。
-- Aibu、Houshi、Sonyu 可以分别启用或禁用。
-- `UseAibuKissMode = true` 使用游戏自带的 Aibu 专用接吻镜头和持续输入；关闭后改用通用 AutoKiss 触发路径。该设置位于 `01 - General`，紧邻 `AlwaysKiss` 下方。
-- AutoKiss 期间的 Finish 动作可从四种策略中选择。
-- 体位变化后，如果新体位仍满足开始条件，可以继续或立即恢复 AutoKiss。
-- 可以在插件发起的接吻结束后恢复被中断的 Aibu 项目。
-- SensibleH 可以作为可选的接吻引擎和视线控制提供者。
-- 当 AutoKiss 拥有视线控制权时，可以控制颈部目标、眼睛目标、眨眼和眼睛张开程度。
+- 启动普通非 VR H 场景中的接吻，并根据摄像机与女性嘴部的接近程度决定触发时机。
+- 启用可选的 `AlwaysKiss` 模式，以忽略摄像机位置、画面范围、角度和距离的进入／退出条件，同时由 `UseAibuKissMode` 独立控制 Aibu 专用接吻模式。
+- 选择多女性接近模式中明显更靠近摄像机的女性，并在 `AlwaysKiss` 中保持 H 场景的主要女性角色。
+- 使用考虑 FOV 的 Optical distance 作为默认距离，以更好地兼容摄像机 MOD。
+- 加入可选的 World distance 参与距离判断。
+- 分别启用或禁用 Aibu、Houshi 和 Sonyu。
+- 使用游戏自带的 Aibu 专用接吻镜头和持续输入（`UseAibuKissMode = true`），或在关闭时改用通用 AutoKiss 路径。
+- 让符合条件的普通一对一 H 场景在启用 `StartHSceneInSonyu` 时从 Sonyu 开始。
+- 让从 Aibu 开始的符合条件 H 场景在启用 `AutoTransitionAibuToSonyu` 时于设定延迟后自动切换到 Sonyu。
+- 从已安装游戏中检测可选的 Sonyu 体位并应用所选体位，同时支持 `Missionary / 正常位`、`First Available` 和后备策略。
+- 提供四种 AutoKiss 期间 Finish 动作策略。
+- 在体位变化后仍满足开始条件时继续或立即恢复 AutoKiss。
+- 根据设置恢复被插件接吻中断的 Aibu 项目。
+- 支持 SensibleH 作为可选的接吻引擎和视线控制提供者。
+- 在 AutoKiss 拥有视线控制权时控制颈部目标、眼睛目标、眨眼和眼睛张开程度。
 - 提供可选的调试日志和屏幕诊断覆盖层。
 
 AutoKiss 不实现舌头动画、强制 French Kiss、嘴部 BlendShape 动画或唾液效果。
@@ -81,6 +84,10 @@ KKS: BepInEx/config/com.autokiss.kks.cfg
 - AlwaysKiss：禁用
 - Aibu：禁用
 - Aibu 专用接吻模式：启用
+- H 场景从 Sonyu 开始：禁用
+- 初始 Aibu 自动切换到 Sonyu：禁用
+- Aibu→Sonyu 延迟：`10 秒`
+- Sonyu 目标体位：`正常位 / Missionary (Auto)`
 - Houshi：禁用
 - Sonyu：启用
 - 开始距离：`0.20 m`
@@ -103,14 +110,15 @@ KKS: BepInEx/config/com.autokiss.kks.cfg
 
 1. General
 2. Modes
-3. Distance
-4. Detection
-5. Finish actions
-6. Aibu
-7. Gaze and eyes
-8. Compatibility
-9. Shortcuts
-10. Debug
+3. H scene flow（`03 - H scene flow`）
+4. Finish actions
+5. Distance
+6. Detection
+7. Aibu
+8. Gaze and eyes
+9. Compatibility
+10. Shortcuts
+11. Debug
 
 仅用于调试的配置项只有在启用 `DebugMode` 时才会显示。完整说明请参阅 [docs/CONFIGURATION.md](docs/CONFIGURATION.md)。
 
@@ -149,8 +157,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\build-all.ps1"
 输出：
 
 ```text
-dist/AutoKiss_v0.3.0_KK.zip
-dist/AutoKiss_v0.3.0_KKS.zip
+dist/AutoKiss_v0.4.0_KK.zip
+dist/AutoKiss_v0.4.0_KKS.zip
 dist/SHA256SUMS.txt
 ```
 
