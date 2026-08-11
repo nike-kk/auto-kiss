@@ -4,7 +4,7 @@ AutoKiss is a BepInEx 5 plugin for **Koikatsu (KK)** and **Koikatsu Sunshine (KK
 
 The plugin owns proximity detection, mode filtering, finish-action policy, and its runtime state machine. The game-side kiss action can use AutoKiss's built-in engine or SensibleH as an optional fallback/provider.
 
-> **Version:** `0.1.1`
+> **Version:** `0.1.2`
 
 Japanese: [README.ja.md](README.ja.md)  
 Simplified Chinese: [README.zh-CN.md](README.zh-CN.md)
@@ -13,8 +13,8 @@ Simplified Chinese: [README.zh-CN.md](README.zh-CN.md)
 
 | Game | Plugin DLL | Release archive |
 | --- | --- | --- |
-| Koikatsu | `KK_AutoKiss.dll` | `AutoKiss_v0.1.1_KK.zip` |
-| Koikatsu Sunshine | `KKS_AutoKiss.dll` | `AutoKiss_v0.1.1_KKS.zip` |
+| Koikatsu | `KK_AutoKiss.dll` | `AutoKiss_v0.1.2_KK.zip` |
+| Koikatsu Sunshine | `KKS_AutoKiss.dll` | `AutoKiss_v0.1.2_KKS.zip` |
 
 KK and KKS use separate builds. Install only the DLL for the target game.
 
@@ -137,8 +137,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\build-all.ps1"
 Output:
 
 ```text
-dist/AutoKiss_v0.1.1_KK.zip
-dist/AutoKiss_v0.1.1_KKS.zip
+dist/AutoKiss_v0.1.2_KK.zip
+dist/AutoKiss_v0.1.2_KKS.zip
 dist/SHA256SUMS.txt
 ```
 

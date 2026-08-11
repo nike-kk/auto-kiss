@@ -77,7 +77,7 @@ The diagnostics overlay reports full candidate transform paths and the reason th
 
 ## Multi-partner target selection
 
-`FemaleResolver` discovers female character rigs periodically, then rescales the already-discovered targets every frame as the camera moves. In scenes with more than one female character:
+`FemaleResolver` performs character hierarchy discovery when an H scene is first resolved, during a short warm-up, or after a cached target becomes invalid. It then rescales the already-discovered targets every frame as the camera moves. In scenes with more than one female character:
 
 - targets behind the active camera are rejected for normal selection;
 - visible mouths are preferred over off-screen mouths;
@@ -98,6 +98,23 @@ Proximity calculations use a stable facial mouth anchor rather than a tongue tra
 - if no trustworthy mouth transform is available, a deterministic head-relative fallback point is used.
 
 The same resolved point feeds viewport tests, look/face angles, optical/world distance, and multi-partner target scoring. This avoids a displaced tongue object causing either a missed kiss or a false-positive trigger.
+
+## Runtime discovery and caching
+
+Scene-wide Unity searches are treated as recovery/discovery operations rather than normal polling:
+
+- a resolved H-scene controller is reused while its Unity component remains alive and active;
+- resolved `ChaControl`, mouth, and head references are cached after H-scene warm-up;
+- `HandCtrl`, `HFlag`, and `HSceneProc` are discovered in one pass and rebound only when the cached action context changes;
+- finish Animator lookup never falls back to a per-frame scene-wide `ChaControl` scan;
+- a stable gameplay camera is retained without repeatedly enumerating `Camera.allCameras`; a full camera scan is triggered by camera invalidation or a changed eligible `MainCamera`;
+- optional-plugin type lookup caches both found and missing types, with missing-type cache invalidation on later assembly loads;
+- CyuNoVR configuration discovery is performed once and the resolved configuration entry is reused;
+- the proximity calculator reuses one frame-sample object instead of allocating a new diagnostics object every update;
+- diagnostic state objects are constructed only when sample logging or the overlay actually requests them;
+- idle game-state safety reflection is deferred until the spatial entry envelope is satisfied, while an already-observed finish sequence continues to be maintained until it settles.
+
+When `AutoKissEnabled` is off and no manual plugin-owned kiss or active diagnostics require runtime data, scene, proximity, camera, compatibility, and action-bridge polling are skipped. A configured manual debug kiss performs a one-shot H-scene detection when invoked.
 
 ## Distance model
 

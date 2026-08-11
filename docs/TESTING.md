@@ -12,7 +12,7 @@ Run the relevant checklist before publishing a release archive.
 ## Basic loading
 
 - Launch the target game with only the matching AutoKiss DLL.
-- Confirm `AutoKiss v0.1.1 loaded` in `BepInEx/LogOutput.log`.
+- Confirm `AutoKiss v0.1.2 loaded` in `BepInEx/LogOutput.log`.
 - Confirm the expected configuration filename.
 - Confirm that `Enabled = false` releases plugin-owned kiss and gaze state.
 
@@ -101,6 +101,15 @@ Verify OLoop, sameW/sameS, inside/outside, and return to a normal animation.
 - Installed and disabled.
 - Installed and enabled.
 - Confirm that AutoKiss does not control tongue or French-kiss presentation.
+
+## Performance regression
+
+- In a populated H scene, leave AutoKiss enabled for several minutes without starting a kiss and confirm there is no regular sub-second or approximately one-second hitch.
+- Repeat while moving the camera and changing positions; cached scene, target, action-bridge, and camera references should recover only when their underlying Unity objects actually change.
+- Set `AutoKissEnabled = false` while leaving the plugin master switch enabled and confirm periodic scene/proximity/camera/compatibility/action-bridge work no longer causes visible hitching.
+- Re-enable AutoKiss and confirm the cached context is rediscovered and normal proximity behavior resumes.
+- Test with SensibleH absent and with CyuNoVR installed to exercise negative optional-type caching and cached compatibility configuration reads.
+- Confirm ordinary play does not perform periodic full camera candidate rescans while the current gameplay camera remains valid.
 
 ## Debug behavior
 

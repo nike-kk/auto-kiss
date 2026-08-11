@@ -63,9 +63,19 @@ namespace AutoKiss
             float deltaTime)
         {
             deltaTime = Mathf.Max(0f, deltaTime);
+
+            // The overwhelmingly common path is an inactive kiss. Exit before compatibility
+            // formatting or feature-signature work so a loaded-but-idle plugin allocates nothing
+            // here each frame (important when AutoKissEnabled is off).
+            if (!isHScene || isVrScene || !kissActive)
+            {
+                EndSession(!isHScene ? "outside H scene" : isVrScene ? "VR scene" : "kiss inactive");
+                return;
+            }
+
             CompatibilityState compat = compatibility ?? CompatibilityState.Empty;
             bool ownsGaze = compat.GazeProvider == EffectiveGazeProvider.AutoKiss;
-            _provider = compat.GazeProvider.ToString();
+            _provider = compat.GazeProvider == EffectiveGazeProvider.SensibleH ? "SensibleH" : "AutoKiss";
 
             if (!_config.EnhancementsEnabled.Value)
             {
@@ -78,12 +88,6 @@ namespace AutoKiss
             {
                 EndSession("gaze ownership delegated to " + _provider);
                 _status = "delegated to " + _provider + ": " + compat.GazeProviderReason;
-                return;
-            }
-
-            if (!isHScene || isVrScene || !kissActive)
-            {
-                EndSession(!isHScene ? "outside H scene" : isVrScene ? "VR scene" : "kiss inactive");
                 return;
             }
 

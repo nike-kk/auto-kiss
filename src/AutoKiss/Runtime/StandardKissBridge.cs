@@ -49,6 +49,8 @@ namespace AutoKiss
         private MethodInfo _addKissMethod;
         private MethodInfo _dragStartMethod;
         private MethodInfo _animatorRestartMethod;
+        private string _isKissMethodIdentity = "";
+        private string _addKissMethodIdentity = "";
         private object _mouthClickValue;
         private object _noneClickValue;
         private object _noneFinishValue;
@@ -88,6 +90,7 @@ namespace AutoKiss
         private object _hSceneProc;
         private object _activeHProc;
         private Animator _finishAnimator;
+        private float _finishAnimatorRetrySeconds;
         private readonly HashSet<string> _patchedSetPlayIdentities = new HashSet<string>();
 
         private FinishGatePhase _finishGatePhase = FinishGatePhase.Idle;
@@ -123,8 +126,8 @@ namespace AutoKiss
                        _noneClickValue != null &&
                        _isKissActionMethod != null &&
                        _addKissMethod != null &&
-                       String.Equals(_patchedIsKissIdentity, MethodIdentity(_isKissActionMethod), StringComparison.Ordinal) &&
-                       String.Equals(_patchedAddKissIdentity, MethodIdentity(_addKissMethod), StringComparison.Ordinal);
+                       String.Equals(_patchedIsKissIdentity, _isKissMethodIdentity, StringComparison.Ordinal) &&
+                       String.Equals(_patchedAddKissIdentity, _addKissMethodIdentity, StringComparison.Ordinal);
             }
         }
 
@@ -136,6 +139,27 @@ namespace AutoKiss
         internal bool ActionIsAutomatic
         {
             get { return _actionActive && _actionIsAutomatic; }
+        }
+
+        // Background bridge work is required only while an owned action, delayed Aibu restore, or
+        // already-observed finish sequence needs continued tracking.
+        internal bool NeedsMaintenance
+        {
+            // Once a finish sequence has been observed, keep advancing its gate even if proximity
+            // later becomes invalid. Before that point, idle finish state is sampled on demand only
+            // when spatial entry conditions are actually satisfied.
+            get
+            {
+                return _actionActive || _recoveryPending ||
+                    _finishGatePhase != FinishGatePhase.Idle || _randomFinishBehaviorLatched;
+            }
+        }
+
+        // The expensive context discovery scan is needed only when the cached HandCtrl/HFlag pair
+        // has disappeared, changed, or has not yet been bound successfully.
+        internal bool NeedsRefresh
+        {
+            get { return !IsReady || !IsBoundContextCurrent(); }
         }
 
         internal int ContextRevision
@@ -362,6 +386,7 @@ namespace AutoKiss
             }
             _suppressedFinishStatusSeconds = Mathf.Max(0f, _suppressedFinishStatusSeconds - step);
             _keepKissFinishResumeGraceSeconds = Mathf.Max(0f, _keepKissFinishResumeGraceSeconds - step);
+            _finishAnimatorRetrySeconds = Mathf.Max(0f, _finishAnimatorRetrySeconds - step);
             UpdateFinishGate(step);
 
             if (_disposed || !_recoveryPending)
@@ -380,7 +405,8 @@ namespace AutoKiss
         }
 
         // Rebinds HandCtrl, HFlag, optional provider objects, and Harmony targets after scene or
-        // position changes. No kiss action is started by refresh itself.
+        // position changes. A valid cached context returns immediately; a full MonoBehaviour scan
+        // is reserved for actual context loss/replacement rather than a fixed sub-second timer.
         internal void Refresh()
         {
             if (_disposed)
@@ -388,22 +414,48 @@ namespace AutoKiss
                 return;
             }
 
-            object handCtrl = FindActiveBehaviourByTypeName("HandCtrl");
-            object hFlag = ResolveHFlag(handCtrl);
-            object hSceneProc = FindActiveBehaviourByTypeName("HSceneProc");
-            string identity = BuildContextIdentity(handCtrl, hFlag);
-
-            if (String.Equals(identity, _boundContextIdentity, StringComparison.Ordinal) && handCtrl != null && hFlag != null)
+            if (IsBoundContextCurrent())
             {
-                _hSceneProc = hSceneProc;
+                if (IsReady)
+                {
+                    _lastStatus = "ready";
+                    return;
+                }
+
+                // Binding/patch setup may have failed transiently. Retry against the already-known
+                // context without paying for another scene-wide discovery scan.
                 try
                 {
                     BindMembers();
                     PatchMethods();
+                    _lastStatus = IsReady ? "ready" : _lastStatus;
                 }
                 catch (Exception ex)
                 {
-                    _lastStatus = "action bridge refresh failed: " + ex.Message;
+                    _lastStatus = "action bridge setup retry failed: " + ex.Message;
+                }
+                return;
+            }
+
+            object handCtrl;
+            object hFlag;
+            object hSceneProc;
+            FindActiveContext(out handCtrl, out hFlag, out hSceneProc);
+            string identity = BuildContextIdentity(handCtrl, hFlag);
+
+            if (String.Equals(identity, _boundContextIdentity, StringComparison.Ordinal) &&
+                handCtrl != null && hFlag != null)
+            {
+                // The core HandCtrl/HFlag pair is unchanged. Only refresh finish helpers if an
+                // HSceneProc reference appeared or changed; ordinary animation changes do not
+                // justify rebinding reflection members or re-checking Harmony patches.
+                if (!ReferenceEquals(_hSceneProc, hSceneProc))
+                {
+                    _hSceneProc = hSceneProc;
+                    _activeHProc = ResolveActiveHProc();
+                    _finishAnimator = ResolveFinishAnimator();
+                    _finishAnimatorRetrySeconds = _finishAnimator == null ? 1.0f : 0f;
+                    PatchSetPlayMethods();
                 }
                 _lastStatus = IsReady ? "ready" : _lastStatus;
                 return;
@@ -474,6 +526,14 @@ namespace AutoKiss
 
         internal bool IsUnsafe(out string reason)
         {
+            return IsUnsafe(0f, out reason);
+        }
+
+        // Checks game-side safety before start/maintenance. deltaTime is supplied by the idle
+        // proximity path so finish tracking can advance without requiring an unconditional bridge
+        // poll every frame while the camera is nowhere near the trigger envelope.
+        internal bool IsUnsafe(float deltaTime, out string reason)
+        {
             reason = "";
             if (!IsReady)
             {
@@ -489,7 +549,7 @@ namespace AutoKiss
             }
 
 
-            UpdateFinishGate(0f);
+            UpdateFinishGate(Mathf.Max(0f, deltaTime));
             bool keepKissThroughFinish = _actionActive && _actionIsAutomatic &&
                 IsFinishBehavior(FinishDuringAutoKissBehavior.AllowFinishAndKeepKiss);
             if (_finishGatePhase != FinishGatePhase.Idle && !keepKissThroughFinish)
@@ -824,6 +884,8 @@ namespace AutoKiss
             _isKissActionMethod = ReflectionAccess.FindMethod(_handCtrlType, "IsKissAction", 0);
             _addKissMethod = ReflectionAccess.FindMethod(_hFlagType, "AddKiss", 0);
             _dragStartMethod = ReflectionAccess.FindMethod(_hFlagType, "DragStart", 0);
+            _isKissMethodIdentity = MethodIdentity(_isKissActionMethod);
+            _addKissMethodIdentity = MethodIdentity(_addKissMethod);
             _animatorRestartMethod = FindFirstMethod(_handCtrlType,
                 new string[] { "AnimatrotRestrart", "AnimatorRestart", "AnimatorRestrart" },
                 new int[] { 1, 0 });
@@ -854,7 +916,7 @@ namespace AutoKiss
         {
             if (_isKissActionMethod != null)
             {
-                string identity = MethodIdentity(_isKissActionMethod);
+                string identity = _isKissMethodIdentity;
                 if (!String.Equals(identity, _patchedIsKissIdentity, StringComparison.Ordinal))
                 {
                     HarmonyMethod prefix = new HarmonyMethod(typeof(KissPatchGate), "IsKissActionPrefix");
@@ -865,7 +927,7 @@ namespace AutoKiss
 
             if (_addKissMethod != null)
             {
-                string identity = MethodIdentity(_addKissMethod);
+                string identity = _addKissMethodIdentity;
                 if (!String.Equals(identity, _patchedAddKissIdentity, StringComparison.Ordinal))
                 {
                     HarmonyMethod postfix = new HarmonyMethod(typeof(KissPatchGate), "AddKissPostfix");
@@ -1106,26 +1168,10 @@ namespace AutoKiss
                 return animator;
             }
 
-            MonoBehaviour[] behaviours;
-            try { behaviours = UnityEngine.Object.FindObjectsOfType<MonoBehaviour>(); }
-            catch { return null; }
-
-            for (int i = 0; i < behaviours.Length; i++)
-            {
-                MonoBehaviour behaviour = behaviours[i];
-                if (!RuntimeUtil.IsAliveAndActive(behaviour) ||
-                    !String.Equals(behaviour.GetType().Name, "ChaControl", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                animator = ReflectionAccess.GetMemberValue(behaviour, "animBody", "bodyAnimator") as Animator;
-                if (animator != null)
-                {
-                    return animator;
-                }
-            }
-
+            // Do not fall back to a scene-wide ChaControl search here. ResolveFinishAnimator is
+            // consulted by the per-frame finish tracker; a global MonoBehaviour allocation on a
+            // missing animator can otherwise create periodic GC stalls. HFlag/SetPlay/rePlay still
+            // provide finish signals when the HSceneProc female list does not expose an Animator.
             return null;
         }
 
@@ -1368,18 +1414,48 @@ namespace AutoKiss
             }
         }
 
-        private object ResolveHFlag(object handCtrl)
+        private bool IsBoundContextCurrent()
         {
-            object fromHand = ReflectionAccess.GetMemberValue(handCtrl, "flags", "flag", "hFlag");
-            if (IsHFlag(fromHand))
+            if (_disposed || !IsObjectAlive(_handCtrl) || !IsObjectAlive(_hFlag))
             {
-                return fromHand;
+                return false;
             }
+
+            Component handComponent = _handCtrl as Component;
+            if (handComponent != null && !RuntimeUtil.IsAliveAndActive(handComponent))
+            {
+                return false;
+            }
+
+            object currentFlag = ReflectionAccess.GetMemberValue(_handCtrl, "flags", "flag", "hFlag");
+            if (!IsHFlag(currentFlag) || !ReferenceEquals(currentFlag, _hFlag))
+            {
+                return false;
+            }
+
+            Component procComponent = _hSceneProc as Component;
+            if (procComponent != null && !RuntimeUtil.IsAliveAndActive(procComponent))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        // Resolve all bridge context objects in one MonoBehaviour pass. Older code performed
+        // separate full-array scans for HandCtrl, HFlag, and HSceneProc on every refresh.
+        private static void FindActiveContext(out object handCtrl, out object hFlag, out object hSceneProc)
+        {
+            handCtrl = null;
+            hFlag = null;
+            hSceneProc = null;
 
             MonoBehaviour[] behaviours;
             try { behaviours = UnityEngine.Object.FindObjectsOfType<MonoBehaviour>(); }
-            catch { return null; }
+            catch { return; }
 
+            object handFallback = null;
+            object directHFlag = null;
             for (int i = 0; i < behaviours.Length; i++)
             {
                 MonoBehaviour behaviour = behaviours[i];
@@ -1388,55 +1464,64 @@ namespace AutoKiss
                     continue;
                 }
 
-                if (String.Equals(behaviour.GetType().Name, "HFlag", StringComparison.Ordinal))
+                string typeName;
+                try { typeName = behaviour.GetType().Name; }
+                catch { continue; }
+
+                if (String.Equals(typeName, "HSceneProc", StringComparison.Ordinal) && hSceneProc == null)
                 {
-                    return behaviour;
+                    hSceneProc = behaviour;
+                    continue;
                 }
 
-                object candidate = ReflectionAccess.GetMemberValue(behaviour, "flags", "flag", "hFlag");
-                if (IsHFlag(candidate))
+                if (String.Equals(typeName, "HFlag", StringComparison.Ordinal) && directHFlag == null)
                 {
-                    return candidate;
+                    directHFlag = behaviour;
+                    continue;
                 }
-            }
 
-            return null;
-        }
-
-        private static bool IsHFlag(object value)
-        {
-            return value != null && String.Equals(value.GetType().Name, "HFlag", StringComparison.Ordinal);
-        }
-
-        private static object FindActiveBehaviourByTypeName(string typeName)
-        {
-            MonoBehaviour[] behaviours;
-            try { behaviours = UnityEngine.Object.FindObjectsOfType<MonoBehaviour>(); }
-            catch { return null; }
-
-            object fallback = null;
-            for (int i = 0; i < behaviours.Length; i++)
-            {
-                MonoBehaviour behaviour = behaviours[i];
-                if (!RuntimeUtil.IsAliveAndActive(behaviour) ||
-                    !String.Equals(behaviour.GetType().Name, typeName, StringComparison.Ordinal))
+                if (!String.Equals(typeName, "HandCtrl", StringComparison.Ordinal))
                 {
                     continue;
                 }
 
-                if (fallback == null)
+                if (handFallback == null)
                 {
-                    fallback = behaviour;
+                    handFallback = behaviour;
                 }
 
                 object flags = ReflectionAccess.GetMemberValue(behaviour, "flags", "flag", "hFlag");
-                if (IsHFlag(flags))
+                if (handCtrl == null && IsHFlag(flags))
                 {
-                    return behaviour;
+                    handCtrl = behaviour;
+                    hFlag = flags;
                 }
             }
 
-            return fallback;
+            if (handCtrl == null)
+            {
+                handCtrl = handFallback;
+            }
+
+            if (hFlag == null && handCtrl != null)
+            {
+                object fromHand = ReflectionAccess.GetMemberValue(handCtrl, "flags", "flag", "hFlag");
+                if (IsHFlag(fromHand))
+                {
+                    hFlag = fromHand;
+                }
+            }
+
+            if (hFlag == null)
+            {
+                hFlag = directHFlag;
+            }
+        }
+
+        private static bool IsHFlag(object value)
+        {
+            return IsObjectAlive(value) &&
+                String.Equals(value.GetType().Name, "HFlag", StringComparison.Ordinal);
         }
 
         private object FindSensibleHKissInstance()
@@ -1562,8 +1647,10 @@ namespace AutoKiss
             }
 
             UnityEngine.Object unityObject = value as UnityEngine.Object;
-            if (unityObject != null)
+            if (!ReferenceEquals(unityObject, null))
             {
+                // Unity overloads ==/!= so a destroyed native object compares equal to null even
+                // though the managed wrapper still exists. ReferenceEquals distinguishes the wrapper.
                 try { return unityObject != null; }
                 catch { return false; }
             }
@@ -1688,9 +1775,10 @@ namespace AutoKiss
             {
                 _activeHProc = ResolveActiveHProc();
             }
-            if (_finishAnimator == null)
+            if (_finishAnimator == null && _finishAnimatorRetrySeconds <= 0f)
             {
                 _finishAnimator = ResolveFinishAnimator();
+                _finishAnimatorRetrySeconds = _finishAnimator == null ? 1.0f : 0f;
             }
 
             string rawFinish = ReflectionAccess.NameOf(ReflectionAccess.GetMemberValue(_hFlag, "finish"));
@@ -2044,6 +2132,7 @@ namespace AutoKiss
             _finishSawPreFinish = false;
             _animatorSettled = false;
             _animatorSettleStatus = "idle";
+            _finishAnimatorRetrySeconds = 0f;
             ReleaseRandomFinishBehavior("finish request cancelled");
             _log.LogInfo("AutoKiss finish request cancelled: " + cancelledName + "; " + reason);
         }
@@ -2093,6 +2182,7 @@ namespace AutoKiss
             _lastReplay = 0;
             _animatorSettled = false;
             _animatorSettleStatus = "idle";
+            _finishAnimatorRetrySeconds = 0f;
             _finishInterruptPending = false;
             _finishInterruptReason = "-";
             _lastSuppressedFinish = "-";

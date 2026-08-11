@@ -48,7 +48,7 @@ namespace AutoKiss
         public const string PluginGuid = "com.autokiss.kk";
 #endif
         public const string PluginName = "AutoKiss";
-        public const string PluginVersion = "0.1.1";
+        public const string PluginVersion = "0.1.2";
 
         // One session owns all mutable runtime state. Keeping it behind the plugin entry point
         // makes Unity lifecycle cleanup predictable when the plugin or scene is unloaded.
@@ -64,9 +64,9 @@ namespace AutoKiss
             _session = new AutoKissSession(Settings, Logger);
 
 #if KKS
-            Logger.LogInfo("AutoKiss v0.1.1 loaded for Koikatsu Sunshine.");
+            Logger.LogInfo("AutoKiss v0.1.2 loaded for Koikatsu Sunshine.");
 #else
-            Logger.LogInfo("AutoKiss v0.1.1 loaded for Koikatsu.");
+            Logger.LogInfo("AutoKiss v0.1.2 loaded for Koikatsu.");
 #endif
         }
 
@@ -319,13 +319,13 @@ namespace AutoKiss
             LogIntervalSeconds = Bind(config, DebugSection, "LogIntervalSeconds", 1.0f,
                 "Interval for periodic diagnostic log entries.", 80, true, new AcceptableValueRange<float>(0.1f, 60.0f));
             ScanIntervalSeconds = Bind(config, DebugSection, "SceneScanIntervalSeconds", 0.75f,
-                "Internal H-scene and target scan interval.", 70, true, new AcceptableValueRange<float>(0.1f, 10.0f));
+                "Interval for validating the cached H-scene context. Full target discovery runs only when required.", 70, true, new AcceptableValueRange<float>(0.1f, 10.0f));
             CameraRescanIntervalSeconds = Bind(config, DebugSection, "CameraRescanIntervalSeconds", 0.35f,
-                "Internal active-camera rescan interval.", 60, true, new AcceptableValueRange<float>(0.1f, 10.0f));
+                "Interval for checking whether the cached gameplay camera needs re-resolution.", 60, true, new AcceptableValueRange<float>(0.1f, 10.0f));
             ActionBridgeRescanSeconds = Bind(config, DebugSection, "ActionBridgeRescanSeconds", 0.50f,
-                "Internal HandCtrl and HFlag rescan interval.", 50, true, new AcceptableValueRange<float>(0.1f, 10.0f));
+                "Interval for validating the cached HandCtrl/HFlag context. Full discovery runs only after invalidation.", 50, true, new AcceptableValueRange<float>(0.1f, 10.0f));
             CompatibilityScanSeconds = Bind(config, DebugSection, "CompatibilityScanSeconds", 0.75f,
-                "Internal SensibleH and CyuNoVR state rescan interval.", 40, true, new AcceptableValueRange<float>(0.1f, 10.0f));
+                "Interval for reading optional-plugin runtime state. Reflection discovery is cached.", 40, true, new AcceptableValueRange<float>(0.1f, 10.0f));
             MouthOffsetX = Bind(config, DebugSection, "PlayerMouthOffsetX", 0.00f,
                 "Virtual player-mouth horizontal offset from the active camera, in metres.", 30, true, new AcceptableValueRange<float>(-2.0f, 2.0f));
             MouthOffsetY = Bind(config, DebugSection, "PlayerMouthOffsetY", -0.10f,

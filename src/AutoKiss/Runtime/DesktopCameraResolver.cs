@@ -37,10 +37,38 @@ namespace AutoKiss
         }
 
         private readonly ManualLogSource _log;
+        private int _lastMainCameraInstanceId = Int32.MinValue;
 
         internal DesktopCameraResolver(ManualLogSource log)
         {
             _log = log;
+        }
+
+        // Forget the last camera-role observation after a Unity scene transition.
+        internal void Invalidate()
+        {
+            _lastMainCameraInstanceId = Int32.MinValue;
+        }
+
+        // Normal operation does not need Camera.allCameras on a fixed timer. Re-scan only if the
+        // selected camera is no longer usable or Unity's eligible MainCamera identity has changed.
+        internal bool NeedsRescan(Camera currentCamera)
+        {
+            if (!RuntimeUtil.IsAliveAndActive(currentCamera))
+            {
+                return true;
+            }
+
+            string currentPath = RuntimeUtil.TransformPath(currentCamera.transform);
+            if (IsClearlyNonGameplayCamera(currentCamera, currentPath))
+            {
+                return true;
+            }
+
+            Camera main = GetEligibleMainCamera();
+            int mainId = CameraInstanceId(main);
+            return _lastMainCameraInstanceId == Int32.MinValue ||
+                mainId != _lastMainCameraInstanceId;
         }
 
         // Resolve the best gameplay camera while preferring a still-valid current camera unless a
@@ -49,15 +77,8 @@ namespace AutoKiss
         {
             List<Camera> candidates = new List<Camera>();
 
-            Camera main = null;
-            try
-            {
-                main = Camera.main;
-            }
-            catch
-            {
-                // Some camera mods can temporarily leave MainCamera unresolved.
-            }
+            Camera main = GetEligibleMainCamera();
+            _lastMainCameraInstanceId = CameraInstanceId(main);
 
             Camera[] all;
             try
@@ -136,6 +157,39 @@ namespace AutoKiss
                     : "switched to stronger gameplay camera; margin=" +
                         (best.Score - current.Score).ToString("0.0", CultureInfo.InvariantCulture));
             return selection;
+        }
+
+
+        private static Camera GetEligibleMainCamera()
+        {
+            Camera main = null;
+            try
+            {
+                main = Camera.main;
+            }
+            catch
+            {
+                // Some camera mods can temporarily leave MainCamera unresolved.
+            }
+
+            if (!RuntimeUtil.IsAliveAndActive(main))
+            {
+                return null;
+            }
+
+            string path = RuntimeUtil.TransformPath(main.transform);
+            return IsClearlyNonGameplayCamera(main, path) ? null : main;
+        }
+
+        private static int CameraInstanceId(Camera camera)
+        {
+            if (camera == null)
+            {
+                return 0;
+            }
+
+            try { return camera.GetInstanceID(); }
+            catch { return 0; }
         }
 
         private static void AddCandidate(List<Camera> candidates, Camera camera)

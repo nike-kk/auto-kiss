@@ -1,6 +1,6 @@
 // AutoKiss source file: DiagnosticSample.cs
 // Purpose: Stores one calculated proximity sample, including distance, viewport, angle, and camera-motion measurements.
-// Notes: Samples are short-lived frame data shared by the controller and debug UI.
+// Notes: One mutable sample instance is reused by the calculator and consumed synchronously by the controller/debug UI.
 
 using UnityEngine;
 

@@ -9,6 +9,9 @@ namespace AutoKiss
     // Calculates optical/world distance, viewport position, approach direction, and related diagnostics.
     internal sealed class ProximityCalculator
     {
+        // Reuse one mutable sample object instead of allocating frame-data on every Update. The
+        // session consumes the sample synchronously and never retains historical sample objects.
+        private readonly DiagnosticSample _sample = new DiagnosticSample();
         private float _previousDistance;
         private Vector3 _previousCameraPosition;
         private float _previousFov;
@@ -23,7 +26,8 @@ namespace AutoKiss
             float referenceFov,
             float deltaTime)
         {
-            DiagnosticSample sample = new DiagnosticSample();
+            DiagnosticSample sample = _sample;
+            ResetSample(sample);
             if (!RuntimeUtil.IsAliveAndActive(camera) || target == null || !target.IsValid)
             {
                 Reset();
@@ -123,12 +127,34 @@ namespace AutoKiss
 
         internal void Reset()
         {
+            ResetSample(_sample);
             _hasPreviousSample = false;
             _previousDistance = 0f;
             _previousCameraPosition = Vector3.zero;
             _previousFov = 0f;
             _recentZoomMode = "stable";
             _zoomModeHoldSeconds = 0f;
+        }
+
+        private static void ResetSample(DiagnosticSample sample)
+        {
+            sample.IsValid = false;
+            sample.CameraPosition = Vector3.zero;
+            sample.PlayerMouthPosition = Vector3.zero;
+            sample.TargetMouthPosition = Vector3.zero;
+            sample.TargetHeadPosition = Vector3.zero;
+            sample.MouthViewport = Vector3.zero;
+            sample.WorldDistance = 0f;
+            sample.OpticalDistance = 0f;
+            sample.CameraDepth = 0f;
+            sample.LookAngle = 0f;
+            sample.FaceAngle = 0f;
+            sample.ApproachSpeed = 0f;
+            sample.CameraMoveSpeed = 0f;
+            sample.FovRate = 0f;
+            sample.IsInViewport = false;
+            sample.Trend = "n/a";
+            sample.RecentZoomMode = "n/a";
         }
     }
 }

@@ -3,6 +3,7 @@
 // Notes: Fail-soft helpers return null/defaults where possible because optional game/plugin members vary by version.
 
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 
 namespace AutoKiss
@@ -13,6 +14,66 @@ namespace AutoKiss
         private const BindingFlags DeclaredInstance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
         private const BindingFlags DeclaredStatic = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
 
+        // Optional-plugin type lookups used to walk every loaded assembly on each compatibility
+        // poll. Cache both hits and misses; a later AssemblyLoad event invalidates only misses so
+        // plugins loaded after AutoKiss can still be discovered without repeated assembly scans.
+        private static readonly object LoadedTypeCacheSync = new object();
+        private static readonly Dictionary<string, Type> LoadedTypeCache =
+            new Dictionary<string, Type>(StringComparer.Ordinal);
+        private static readonly HashSet<string> MissingLoadedTypes =
+            new HashSet<string>(StringComparer.Ordinal);
+
+        static ReflectionAccess()
+        {
+            try
+            {
+                AppDomain.CurrentDomain.AssemblyLoad += OnAssemblyLoaded;
+            }
+            catch
+            {
+                // Cache invalidation is an optimization only. Lookup still works without the event.
+            }
+        }
+
+        private static void OnAssemblyLoaded(object sender, AssemblyLoadEventArgs eventArgs)
+        {
+            lock (LoadedTypeCacheSync)
+            {
+                MissingLoadedTypes.Clear();
+            }
+        }
+
+        // Hot-path overloads avoid the temporary string[] normally created by a params call. Most
+        // runtime reads use one to three fallback names, so these overloads remove a steady source
+        // of small per-frame managed allocations without changing call sites.
+        internal static object GetMemberValue(object target, string name)
+        {
+            object value;
+            return TryGetMemberValueByName(target, name, out value) ? value : null;
+        }
+
+        internal static object GetMemberValue(object target, string name1, string name2)
+        {
+            object value;
+            if (TryGetMemberValueByName(target, name1, out value))
+            {
+                return value;
+            }
+            return TryGetMemberValueByName(target, name2, out value) ? value : null;
+        }
+
+        internal static object GetMemberValue(object target, string name1, string name2, string name3)
+        {
+            object value;
+            if (TryGetMemberValueByName(target, name1, out value) ||
+                TryGetMemberValueByName(target, name2, out value) ||
+                TryGetMemberValueByName(target, name3, out value))
+            {
+                return value;
+            }
+            return null;
+        }
+
         internal static object GetMemberValue(object target, params string[] names)
         {
             if (target == null || names == null)
@@ -20,25 +81,59 @@ namespace AutoKiss
                 return null;
             }
 
-            Type type = target.GetType();
+            object value;
             for (int i = 0; i < names.Length; i++)
             {
-                FieldInfo field = FindField(type, names[i], false);
-                if (field != null)
+                if (TryGetMemberValueByName(target, names[i], out value))
                 {
-                    try { return field.GetValue(target); }
-                    catch { }
-                }
-
-                PropertyInfo property = FindProperty(type, names[i], false);
-                if (property != null && property.GetIndexParameters().Length == 0)
-                {
-                    try { return property.GetValue(target, null); }
-                    catch { }
+                    return value;
                 }
             }
-
             return null;
+        }
+
+        private static bool TryGetMemberValueByName(object target, string name, out object value)
+        {
+            value = null;
+            if (target == null || String.IsNullOrEmpty(name))
+            {
+                return false;
+            }
+
+            Type type = target.GetType();
+            FieldInfo field = FindField(type, name, false);
+            if (field != null)
+            {
+                try
+                {
+                    value = field.GetValue(target);
+                    return true;
+                }
+                catch { }
+            }
+
+            PropertyInfo property = FindProperty(type, name, false);
+            if (property != null && property.GetIndexParameters().Length == 0)
+            {
+                try
+                {
+                    value = property.GetValue(target, null);
+                    return true;
+                }
+                catch { }
+            }
+            return false;
+        }
+
+        internal static bool SetMemberValue(object target, object value, string name)
+        {
+            return SetMemberValueByName(target, value, name);
+        }
+
+        internal static bool SetMemberValue(object target, object value, string name1, string name2)
+        {
+            return SetMemberValueByName(target, value, name1) ||
+                SetMemberValueByName(target, value, name2);
         }
 
         internal static bool SetMemberValue(object target, object value, params string[] names)
@@ -48,32 +143,45 @@ namespace AutoKiss
                 return false;
             }
 
-            Type type = target.GetType();
             for (int i = 0; i < names.Length; i++)
             {
-                FieldInfo field = FindField(type, names[i], false);
-                if (field != null)
+                if (SetMemberValueByName(target, value, names[i]))
                 {
-                    try
-                    {
-                        field.SetValue(target, value);
-                        return true;
-                    }
-                    catch { }
-                }
-
-                PropertyInfo property = FindProperty(type, names[i], false);
-                if (property != null && property.CanWrite && property.GetIndexParameters().Length == 0)
-                {
-                    try
-                    {
-                        property.SetValue(target, value, null);
-                        return true;
-                    }
-                    catch { }
+                    return true;
                 }
             }
+            return false;
+        }
 
+        private static bool SetMemberValueByName(object target, object value, string name)
+        {
+            if (target == null || String.IsNullOrEmpty(name))
+            {
+                return false;
+            }
+
+            Type type = target.GetType();
+            FieldInfo field = FindField(type, name, false);
+            if (field != null)
+            {
+                try
+                {
+                    field.SetValue(target, value);
+                    return true;
+                }
+                catch { }
+            }
+
+            PropertyInfo property = FindProperty(type, name, false);
+            if (property != null && property.CanWrite && property.GetIndexParameters().Length == 0)
+            {
+                try
+                {
+                    property.SetValue(target, value, null);
+                    return true;
+                }
+                catch { }
+            }
             return false;
         }
 
@@ -167,6 +275,19 @@ namespace AutoKiss
                 return null;
             }
 
+            lock (LoadedTypeCacheSync)
+            {
+                Type cached;
+                if (LoadedTypeCache.TryGetValue(fullName, out cached))
+                {
+                    return cached;
+                }
+                if (MissingLoadedTypes.Contains(fullName))
+                {
+                    return null;
+                }
+            }
+
             Assembly[] assemblies;
             try { assemblies = AppDomain.CurrentDomain.GetAssemblies(); }
             catch { return null; }
@@ -178,12 +299,21 @@ namespace AutoKiss
                     Type type = assemblies[i].GetType(fullName, false);
                     if (type != null)
                     {
+                        lock (LoadedTypeCacheSync)
+                        {
+                            LoadedTypeCache[fullName] = type;
+                            MissingLoadedTypes.Remove(fullName);
+                        }
                         return type;
                     }
                 }
                 catch { }
             }
 
+            lock (LoadedTypeCacheSync)
+            {
+                MissingLoadedTypes.Add(fullName);
+            }
             return null;
         }
 

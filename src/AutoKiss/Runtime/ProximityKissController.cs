@@ -43,6 +43,16 @@ namespace AutoKiss
             get { return _runtimeEnabled; }
         }
 
+        internal bool ActionActive
+        {
+            get { return _bridge.ActionActive; }
+        }
+
+        internal CompatibilityState Compatibility
+        {
+            get { return _bridge.Compatibility; }
+        }
+
         internal void ToggleRuntime()
         {
             _runtimeEnabled = !_runtimeEnabled;
@@ -112,12 +122,18 @@ namespace AutoKiss
             _decision = reason;
         }
 
-        // Advances the state machine for one frame. Scene safety and provider readiness are checked
-        // before distance conditions so invalid contexts cannot start or retain a kiss.
+        // Advances the state machine for one frame. Spatial entry is evaluated before idle game-state
+        // reflection; provider/action safety is still checked before any candidate can start a kiss.
         internal void Tick(bool isHScene, bool isVrScene, DiagnosticSample sample, float deltaTime)
         {
             deltaTime = Mathf.Max(0f, deltaTime);
-            _bridge.Tick(deltaTime);
+            bool bridgeMaintenanceTicked = _bridge.NeedsMaintenance;
+            if (bridgeMaintenanceTicked)
+            {
+                // Do not poll HFlag/animation finish state merely because automatic proximity is
+                // enabled. Idle safety state is read on demand once the spatial trigger is met.
+                _bridge.Tick(deltaTime);
+            }
             _bridgeRefreshTimer -= deltaTime;
             _cooldownSeconds = Mathf.Max(0f, _cooldownSeconds - deltaTime);
             UpdateDetectionDistances(sample);
@@ -131,33 +147,39 @@ namespace AutoKiss
                 return;
             }
 
+            if (!_runtimeEnabled && !_bridge.ActionActive)
+            {
+                ResetCandidate();
+                _state = "Disabled";
+                _decision = "auto kiss disabled";
+                return;
+            }
+
             if (_bridgeRefreshTimer <= 0f)
             {
                 _bridgeRefreshTimer = Mathf.Max(0.10f, _config.ActionBridgeRescanSeconds.Value);
-                bool automaticBeforeRefresh = _bridge.ActionIsAutomatic;
-                int revisionBeforeRefresh = _bridge.ContextRevision;
-                _bridge.Refresh();
 
-                if (automaticBeforeRefresh && !_bridge.ActionActive &&
-                    _bridge.ContextRevision != revisionBeforeRefresh &&
-                    _config.ContinueAcrossPositionChanges.Value &&
-                    TryResumeAfterContextChange(sample))
+                // Validate the cached HandCtrl/HFlag pair first. A stable H-scene context does not
+                // need another scene-wide MonoBehaviour allocation merely because the timer fired.
+                if (_bridge.NeedsRefresh)
                 {
-                    return;
+                    bool automaticBeforeRefresh = _bridge.ActionIsAutomatic;
+                    int revisionBeforeRefresh = _bridge.ContextRevision;
+                    _bridge.Refresh();
+
+                    if (automaticBeforeRefresh && !_bridge.ActionActive &&
+                        _bridge.ContextRevision != revisionBeforeRefresh &&
+                        _config.ContinueAcrossPositionChanges.Value &&
+                        TryResumeAfterContextChange(sample))
+                    {
+                        return;
+                    }
                 }
             }
 
             if (_bridge.ActionActive)
             {
                 TickActive(sample, deltaTime);
-                return;
-            }
-
-            if (!_runtimeEnabled)
-            {
-                ResetCandidate();
-                _state = "Disabled";
-                _decision = "auto kiss disabled";
                 return;
             }
 
@@ -172,15 +194,6 @@ namespace AutoKiss
                 return;
             }
 
-            string unsafeReason;
-            if (_bridge.IsUnsafe(out unsafeReason))
-            {
-                ResetCandidate();
-                _state = "Blocked";
-                _decision = unsafeReason;
-                return;
-            }
-
             if (!enter)
             {
                 ResetCandidate();
@@ -189,10 +202,23 @@ namespace AutoKiss
                 return;
             }
 
+            // Game-state reflection is relevant only after the spatial trigger is satisfied. This
+            // avoids polling HFlag finish/click/mode state every frame while the camera is far away.
+            string unsafeReason;
+            if (_bridge.IsUnsafe(bridgeMaintenanceTicked ? 0f : deltaTime, out unsafeReason))
+            {
+                ResetCandidate();
+                _state = "Blocked";
+                _decision = unsafeReason;
+                return;
+            }
+
             _candidateSeconds += deltaTime;
             _state = "Candidate";
-            _decision = "hold " + _candidateSeconds.ToString("0.00") + " / " +
-                Mathf.Max(0f, _config.EnterHoldSeconds.Value).ToString("0.00") + " s";
+            _decision = _config.DebugMode.Value
+                ? "hold " + _candidateSeconds.ToString("0.00") + " / " +
+                    Mathf.Max(0f, _config.EnterHoldSeconds.Value).ToString("0.00") + " s"
+                : "entry hold in progress";
 
             if (_candidateSeconds < Mathf.Max(0f, _config.EnterHoldSeconds.Value))
             {
@@ -341,7 +367,9 @@ namespace AutoKiss
 
             _exitInvalidSeconds += deltaTime;
             _state = "Kissing / leaving";
-            _decision = exitReason + " (" + _exitInvalidSeconds.ToString("0.00") + " s)";
+            _decision = _config.DebugMode.Value
+                ? exitReason + " (" + _exitInvalidSeconds.ToString("0.00") + " s)"
+                : exitReason;
             if (_exitInvalidSeconds >= Mathf.Max(0f, _config.ExitGraceSeconds.Value))
             {
                 StopActive(exitReason, true);
@@ -376,8 +404,10 @@ namespace AutoKiss
 
             if (detectionDistance > _config.StartDistance.Value)
             {
-                reason = metric + " trigger distance " + detectionDistance.ToString("0.000") + " > " +
-                    _config.StartDistance.Value.ToString("0.000") + " m";
+                reason = _config.DebugMode.Value
+                    ? metric + " trigger distance " + detectionDistance.ToString("0.000") + " > " +
+                        _config.StartDistance.Value.ToString("0.000") + " m"
+                    : "outside trigger distance";
                 return false;
             }
 
@@ -403,13 +433,17 @@ namespace AutoKiss
 
             if (sample.LookAngle > _config.EnterLookAngle.Value)
             {
-                reason = "look angle " + sample.LookAngle.ToString("0.0") + "°";
+                reason = _config.DebugMode.Value
+                    ? "look angle " + sample.LookAngle.ToString("0.0") + "°"
+                    : "look angle outside trigger area";
                 return false;
             }
 
             if (sample.FaceAngle > _config.EnterFaceAngle.Value)
             {
-                reason = "not in front of face: " + sample.FaceAngle.ToString("0.0") + "°";
+                reason = _config.DebugMode.Value
+                    ? "not in front of face: " + sample.FaceAngle.ToString("0.0") + "°"
+                    : "camera outside face trigger angle";
                 return false;
             }
 

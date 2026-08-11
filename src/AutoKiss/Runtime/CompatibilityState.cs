@@ -43,9 +43,5 @@ namespace AutoKiss
         internal string GazeProviderReason = "default AutoKiss gaze";
         internal string Warning = "none";
 
-        internal CompatibilityState Clone()
-        {
-            return (CompatibilityState)MemberwiseClone();
-        }
     }
 }

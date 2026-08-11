@@ -1,6 +1,7 @@
 // AutoKiss source file: HSceneDetector.cs
 // Purpose: Detects normal H scenes, rejects VR scenes, and exposes the active H-scene controller identity.
-// Notes: Reflection-based detection avoids a direct Assembly-CSharp dependency and filters common false positives.
+// Notes: Successful controller discovery is cached so the expensive scene-wide MonoBehaviour scan
+// is repeated only when the cached controller becomes invalid or the session explicitly invalidates it.
 
 using System;
 using UnityEngine;
@@ -32,7 +33,31 @@ namespace AutoKiss
             "VRHSceneController"
         };
 
+        private MonoBehaviour _cachedController;
+        private bool _cachedIsVr;
+        private string _cachedIdentity = "-";
+
+        // Scene changes invalidate all cached Unity references. A subsequent Detect() performs one
+        // complete scan and then reuses the resolved controller while it remains alive and active.
+        internal void Invalidate()
+        {
+            _cachedController = null;
+            _cachedIsVr = false;
+            _cachedIdentity = "-";
+        }
+
         internal HSceneDetection Detect()
+        {
+            if (RuntimeUtil.IsAliveAndActive(_cachedController))
+            {
+                return CreateCachedResult();
+            }
+
+            Invalidate();
+            return ScanScene();
+        }
+
+        private HSceneDetection ScanScene()
         {
             HSceneDetection result = new HSceneDetection();
 
@@ -47,7 +72,9 @@ namespace AutoKiss
             }
 
             int bestHScore = Int32.MinValue;
+            MonoBehaviour bestHController = null;
             string bestHIdentity = null;
+            MonoBehaviour vrController = null;
             string vrIdentity = null;
 
             for (int i = 0; i < behaviours.Length; i++)
@@ -65,7 +92,11 @@ namespace AutoKiss
                 string typeName = type.Name;
                 if (IsVrControllerName(typeName))
                 {
-                    vrIdentity = Identity(behaviour, "VR controller");
+                    if (vrController == null)
+                    {
+                        vrController = behaviour;
+                        vrIdentity = Identity(behaviour, "VR controller");
+                    }
                     continue;
                 }
 
@@ -73,15 +104,39 @@ namespace AutoKiss
                 if (score > bestHScore)
                 {
                     bestHScore = score;
+                    bestHController = behaviour;
                     bestHIdentity = Identity(behaviour, "score=" + score);
                 }
             }
 
-            result.IsVrScene = vrIdentity != null;
+            result.IsVrScene = vrController != null;
             result.IsHScene = !result.IsVrScene && bestHScore >= 600;
             result.ControllerIdentity = result.IsVrScene
                 ? vrIdentity
                 : (result.IsHScene ? bestHIdentity : "-");
+
+            if (result.IsVrScene)
+            {
+                _cachedController = vrController;
+                _cachedIsVr = true;
+                _cachedIdentity = result.ControllerIdentity;
+            }
+            else if (result.IsHScene)
+            {
+                _cachedController = bestHController;
+                _cachedIsVr = false;
+                _cachedIdentity = result.ControllerIdentity;
+            }
+
+            return result;
+        }
+
+        private HSceneDetection CreateCachedResult()
+        {
+            HSceneDetection result = new HSceneDetection();
+            result.IsVrScene = _cachedIsVr;
+            result.IsHScene = !_cachedIsVr;
+            result.ControllerIdentity = _cachedIdentity;
             return result;
         }
 

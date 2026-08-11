@@ -26,6 +26,7 @@ namespace AutoKiss
         private float _sceneScanTimer;
         private float _cameraScanTimer;
         private float _sampleLogTimer;
+        private int _targetWarmupScansRemaining;
         private bool _isHScene;
         private bool _isVrScene;
         private string _hControllerName = "-";
@@ -60,8 +61,8 @@ namespace AutoKiss
             _sample = DiagnosticSample.Empty;
         }
 
-        // Runs the normal-frame pipeline: discover context, sample proximity, update compatibility,
-        // and advance the kiss state machine.
+        // Runs the normal-frame pipeline. Expensive Unity-wide discovery is front-loaded when an
+        // H scene/context first appears; stable references are validated and reused afterward.
         internal void Tick(float deltaTime)
         {
             if (_disposed)
@@ -79,11 +80,15 @@ namespace AutoKiss
             }
 
             HandleHotkeys();
-            _compatibility.Tick(deltaTime, _isVrScene);
 
             _sceneScanTimer -= deltaTime;
             _cameraScanTimer -= deltaTime;
             _sampleLogTimer -= deltaTime;
+
+            bool diagnosticsNeedRuntimeData = _config.DebugMode.Value &&
+                (_overlayVisible || _config.LogSamples.Value);
+            bool runtimeNeedsRuntimeData = _kissController.RuntimeEnabled || _kissController.ActionActive;
+            bool needsRuntimeData = diagnosticsNeedRuntimeData || runtimeNeedsRuntimeData;
 
             string sceneName = RuntimeUtil.GetActiveSceneName();
             if (!String.Equals(sceneName, _lastSceneName, StringComparison.Ordinal))
@@ -91,12 +96,30 @@ namespace AutoKiss
                 _lastSceneName = sceneName;
                 _sceneScanTimer = 0f;
                 _cameraScanTimer = 0f;
+                _hSceneDetector.Invalidate();
+                _femaleResolver.Invalidate();
+                _cameraResolver.Invalidate();
+                _targets.Clear();
+                _target = null;
+                _lastTargetIdentity = "";
+                _lastCameraIdentity = "";
+                _targetWarmupScansRemaining = 0;
+            }
+
+            // With automatic kissing disabled and no active manual action/diagnostics, keep the
+            // plugin resident but do no scene-wide polling at all. A manual debug kiss performs an
+            // explicit one-shot H-scene check in HandleHotkeys().
+            if (!needsRuntimeData)
+            {
+                _sample = DiagnosticSample.Empty;
+                _kissController.Tick(_isHScene, _isVrScene, _sample, deltaTime);
+                return;
             }
 
             if (_sceneScanTimer <= 0f)
             {
                 _sceneScanTimer = Mathf.Max(0.10f, _config.ScanIntervalSeconds.Value);
-                RefreshSceneAndTargets();
+                RefreshSceneAndTargets(true);
             }
 
             if (!_isHScene || _isVrScene)
@@ -106,18 +129,31 @@ namespace AutoKiss
                 return;
             }
 
-            if (_cameraScanTimer <= 0f || !RuntimeUtil.IsAliveAndActive(_camera))
+            _compatibility.Tick(deltaTime, _isVrScene);
+
+            // Character discovery is performed only by the throttled scene/target refresh above.
+            // If targets are temporarily missing or invalid, wait for the next refresh instead of
+            // allocating a full MonoBehaviour array every frame while a character is spawning.
+            bool targetsUsable = _targets != null && _targets.Count > 0 && !HasInvalidTarget(_targets);
+
+            bool cameraTimerElapsed = _cameraScanTimer <= 0f;
+            if (cameraTimerElapsed)
             {
                 _cameraScanTimer = Mathf.Max(0.10f, _config.CameraRescanIntervalSeconds.Value);
-                RefreshCamera();
+                if (!RuntimeUtil.IsAliveAndActive(_camera) || _cameraResolver.NeedsRescan(_camera))
+                {
+                    RefreshCamera();
+                }
             }
 
-            // The expensive character scan is periodic, but the already-discovered female targets
-            // are rescored every frame. This lets multi-partner scenes follow the woman whose mouth
-            // the camera is actually approaching instead of keeping the first resolved character.
-            RefreshSelectedTarget();
+            // Already-discovered female targets are still rescored every frame. This is numerical
+            // work only and lets multi-partner scenes follow the woman the camera approaches.
+            if (targetsUsable)
+            {
+                RefreshSelectedTarget();
+            }
 
-            if (!RuntimeUtil.IsAliveAndActive(_camera) || _target == null || !_target.IsValid)
+            if (!targetsUsable || !RuntimeUtil.IsAliveAndActive(_camera) || _target == null || !_target.IsValid)
             {
                 _sample = DiagnosticSample.Empty;
                 _kissController.Tick(true, false, _sample, deltaTime);
@@ -149,12 +185,11 @@ namespace AutoKiss
                 return;
             }
 
-            KissRuntimeState kiss = _kissController.CreateState();
             _visualDriver.LateTick(
                 _config.Enabled.Value && _isHScene,
                 _isVrScene,
-                kiss.ActionActive,
-                kiss.Compatibility,
+                _kissController.ActionActive,
+                _kissController.Compatibility,
                 _camera,
                 _target,
                 deltaTime);
@@ -209,23 +244,35 @@ namespace AutoKiss
             if (_config.ToggleAutoKissKey.Value.IsDown())
             {
                 _kissController.ToggleRuntime();
+                if (_kissController.RuntimeEnabled)
+                {
+                    // Re-enabling should discover the current H context immediately rather than
+                    // waiting for a stale scan timer left over from the disabled state.
+                    _sceneScanTimer = 0f;
+                    _cameraScanTimer = 0f;
+                }
             }
 
             if (_config.DebugMode.Value && _config.CycleTargetKey.Value.IsDown())
             {
                 _femaleResolver.CycleSelection();
-                _sceneScanTimer = 0f;
             }
 
             if (_config.DebugMode.Value && _config.Enabled.Value && _config.ManualKissKey.Value.IsDown())
             {
+                // Automatic kissing may be disabled, in which case normal scene polling is also
+                // suspended. Resolve the H context once on demand before processing a manual kiss.
+                HSceneDetection detection = _hSceneDetector.Detect();
+                _isHScene = detection.IsHScene;
+                _isVrScene = detection.IsVrScene;
+                _hControllerName = detection.ControllerIdentity;
                 _kissController.ToggleManual(_isHScene && !_isVrScene);
             }
         }
 
         // Scene and character discovery is throttled because reflection-based hierarchy scans are
         // substantially more expensive than the per-frame numerical proximity calculation.
-        private void RefreshSceneAndTargets()
+        private void RefreshSceneAndTargets(bool resolveTargets)
         {
             HSceneDetection detection = _hSceneDetector.Detect();
             bool wasHScene = _isHScene;
@@ -233,6 +280,15 @@ namespace AutoKiss
             _isHScene = detection.IsHScene;
             _isVrScene = detection.IsVrScene;
             _hControllerName = detection.ControllerIdentity;
+
+            bool enteredDesktopHScene = _isHScene && !_isVrScene && (!wasHScene || wasVrScene);
+            if (enteredDesktopHScene)
+            {
+                // Two initial target scans cover characters that finish spawning shortly after the
+                // H controller appears. After warm-up, valid ChaControl/Transform references persist.
+                _femaleResolver.Invalidate();
+                _targetWarmupScansRemaining = 2;
+            }
 
             if (_isHScene != wasHScene || _isVrScene != wasVrScene)
             {
@@ -256,8 +312,37 @@ namespace AutoKiss
                 return;
             }
 
-            _targets = _femaleResolver.ResolveTargets(_camera);
+            if (!resolveTargets)
+            {
+                return;
+            }
+
+            bool forceTargetRefresh = _targetWarmupScansRemaining > 0 ||
+                _targets == null || _targets.Count == 0 || HasInvalidTarget(_targets);
+            _targets = _femaleResolver.ResolveTargets(_camera, forceTargetRefresh);
+            if (_targetWarmupScansRemaining > 0)
+            {
+                _targetWarmupScansRemaining--;
+            }
             RefreshSelectedTarget();
+        }
+
+        private static bool HasInvalidTarget(List<FemaleTarget> targets)
+        {
+            if (targets == null || targets.Count == 0)
+            {
+                return true;
+            }
+
+            for (int i = 0; i < targets.Count; i++)
+            {
+                FemaleTarget target = targets[i];
+                if (target == null || !target.IsValid)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         // Re-evaluates the selected female without performing another scene-wide character scan.
@@ -309,8 +394,8 @@ namespace AutoKiss
             _cameraScanTimer = 0f;
         }
 
-        // Camera mods may replace or enable cameras at runtime, so the selected camera is rescored
-        // periodically instead of being cached for the entire H scene.
+        // Full camera resolution is event/validity driven during normal play. Diagnostics report
+        // the candidates captured by the most recent real resolution rather than forcing rescans.
         private void RefreshCamera()
         {
             CameraSelection selection = _cameraResolver.Resolve(_target, _camera);
@@ -354,12 +439,16 @@ namespace AutoKiss
             _sample = DiagnosticSample.Empty;
             _lastCameraIdentity = "";
             _lastTargetIdentity = "";
+            _targetWarmupScansRemaining = 0;
+            _femaleResolver.Invalidate();
+            _cameraResolver.Invalidate();
             _proximityCalculator.Reset();
             if (!preserveHState)
             {
                 _isHScene = false;
                 _isVrScene = false;
                 _hControllerName = "-";
+                _hSceneDetector.Invalidate();
             }
         }
 

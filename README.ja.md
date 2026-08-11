@@ -4,7 +4,7 @@ AutoKissは、**コイカツ（KK）**および**コイカツ！サンシャイ�
 
 接近判定、モード判定、Finishアクションのポリシー、AutoKissの状態機械はこのプラグインが管理します。ゲーム側のキス実行にはAutoKiss内蔵エンジンを使用し、必要に応じてSensibleHをフォールバックまたは明示的なプロバイダーとして利用できます。
 
-> **バージョン：** `0.1.1`
+> **バージョン：** `0.1.2`
 
 English: [README.md](README.md)  
 简体中文: [README.zh-CN.md](README.zh-CN.md)
@@ -13,8 +13,8 @@ English: [README.md](README.md)
 
 | ゲーム | DLL | リリースZIP |
 | --- | --- | --- |
-| コイカツ | `KK_AutoKiss.dll` | `AutoKiss_v0.1.1_KK.zip` |
-| コイカツ！サンシャイン | `KKS_AutoKiss.dll` | `AutoKiss_v0.1.1_KKS.zip` |
+| コイカツ | `KK_AutoKiss.dll` | `AutoKiss_v0.1.2_KK.zip` |
+| コイカツ！サンシャイン | `KKS_AutoKiss.dll` | `AutoKiss_v0.1.2_KKS.zip` |
 
 KK版とKKS版は別ビルドです。対象ゲームに対応するDLLだけを導入してください。
 
@@ -131,8 +131,8 @@ build-all.cmd
 生成物：
 
 ```text
-dist/AutoKiss_v0.1.1_KK.zip
-dist/AutoKiss_v0.1.1_KKS.zip
+dist/AutoKiss_v0.1.2_KK.zip
+dist/AutoKiss_v0.1.2_KKS.zip
 dist/SHA256SUMS.txt
 ```
 

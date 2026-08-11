@@ -84,6 +84,7 @@ namespace AutoKiss
         };
 
         private readonly ManualLogSource _log;
+        private readonly List<FemaleTarget> _cachedTargets = new List<FemaleTarget>();
         private int _selectedDisplayIndex;
         private string _selectedIdentity;
         private bool _cycleRequested;
@@ -104,11 +105,28 @@ namespace AutoKiss
             _cycleRequested = true;
         }
 
-        // Character discovery is intentionally separate from target selection. The expensive
-        // hierarchy scan runs periodically, while the already-discovered targets can be rescored
-        // every frame as the desktop camera moves between partners in a multi-character H scene.
-        internal List<FemaleTarget> ResolveTargets(Camera camera)
+        // Drop cached character references when the active Unity scene changes or the session
+        // explicitly resets. The next ResolveTargets call performs one complete character scan.
+        internal void Invalidate()
         {
+            _cachedTargets.Clear();
+            _selectedDisplayIndex = 0;
+            _selectedIdentity = null;
+            _cycleRequested = false;
+            _manualSelectionHoldUntil = 0f;
+        }
+
+        // Character discovery is intentionally separate from target selection. Once the active
+        // ChaControl and facial anchors are resolved, reuse them while they remain valid instead of
+        // walking every MonoBehaviour and every character Transform hierarchy on a fixed timer.
+        // A forced refresh is used only during H-scene warm-up or explicit invalidation.
+        internal List<FemaleTarget> ResolveTargets(Camera camera, bool forceRefresh)
+        {
+            if (!forceRefresh && CachedTargetsAreValid())
+            {
+                return _cachedTargets;
+            }
+
             List<FemaleTarget> targets = new List<FemaleTarget>();
             MonoBehaviour[] behaviours;
 
@@ -159,7 +177,28 @@ namespace AutoKiss
                 return ScoreScreenPosition(a, camera).CompareTo(ScoreScreenPosition(b, camera));
             });
 
-            return targets;
+            _cachedTargets.Clear();
+            _cachedTargets.AddRange(targets);
+            return _cachedTargets;
+        }
+
+        private bool CachedTargetsAreValid()
+        {
+            if (_cachedTargets.Count == 0)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < _cachedTargets.Count; i++)
+            {
+                FemaleTarget target = _cachedTargets[i];
+                if (target == null || !target.IsValid)
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         // Selects the closest usable target when multiple female characters are present.

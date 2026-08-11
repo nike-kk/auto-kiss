@@ -20,6 +20,15 @@ namespace AutoKiss
         private string _lastSignature = "";
         private Type[] _cyuNoVrTypes = new Type[0];
         private bool _cyuNoVrTypesResolved;
+        private Type _sensibleType;
+        private Type _sensibleControllerType;
+        private Type _sensibleKissType;
+        private Type _sensibleKissInstanceType;
+        private MethodInfo _sensibleCyuMethod;
+        private Type _cyuNoVrLoaderType;
+        private Type _cyuNoVrType;
+        private object _cyuNoVrEnabledEntry;
+        private bool _cyuNoVrConfigSearchCompleted;
 
         internal CompatibilityManager(PluginConfig config, ManualLogSource log)
         {
@@ -30,7 +39,9 @@ namespace AutoKiss
 
         internal CompatibilityState State
         {
-            get { return _state.Clone(); }
+            // CompatibilityState is treated as immutable after publication. Returning the current
+            // instance avoids allocating a clone on every visual-enhancement LateUpdate.
+            get { return _state; }
         }
 
         internal int Revision
@@ -47,8 +58,8 @@ namespace AutoKiss
                 return null;
             }
 
-            Type kissType = ReflectionAccess.FindLoadedType("KK_SensibleH.Caress.Kiss");
-            return ReflectionAccess.GetStaticMemberValue(kissType, "Instance");
+            ResolveOptionalTypes();
+            return ReflectionAccess.GetStaticMemberValue(_sensibleKissType, "Instance");
         }
 
         internal void Tick(float deltaTime, bool isVrScene)
@@ -63,6 +74,7 @@ namespace AutoKiss
 
         internal void Refresh(bool isVrScene)
         {
+            ResolveOptionalTypes();
             CompatibilityState next = new CompatibilityState();
             DetectSensibleH(next, isVrScene);
             DetectCyuNoVR(next);
@@ -93,9 +105,9 @@ namespace AutoKiss
         // current VR context, and the availability of its kiss and EyeNeck runtime components.
         private void DetectSensibleH(CompatibilityState result, bool isVrScene)
         {
-            Type sensibleType = ReflectionAccess.FindLoadedType("KK_SensibleH.SensibleH");
-            Type controllerType = ReflectionAccess.FindLoadedType("KK_SensibleH.SensibleHController");
-            Type kissType = ReflectionAccess.FindLoadedType("KK_SensibleH.Caress.Kiss");
+            Type sensibleType = _sensibleType;
+            Type controllerType = _sensibleControllerType;
+            Type kissType = _sensibleKissType;
 
             result.SensibleHInstalled = sensibleType != null || controllerType != null || kissType != null;
             if (!result.SensibleHInstalled)
@@ -136,8 +148,16 @@ namespace AutoKiss
             result.SensibleHOperational = operational;
 
             object kissInstance = ReflectionAccess.GetStaticMemberValue(kissType, "Instance");
-            result.SensibleHKissAvailable = kissInstance != null &&
-                ReflectionAccess.FindMethod(kissInstance.GetType(), "Cyu", 1) != null;
+            if (kissInstance != null)
+            {
+                Type instanceType = kissInstance.GetType();
+                if (_sensibleCyuMethod == null || _sensibleKissInstanceType != instanceType)
+                {
+                    _sensibleKissInstanceType = instanceType;
+                    _sensibleCyuMethod = ReflectionAccess.FindMethod(instanceType, "Cyu", 1);
+                }
+            }
+            result.SensibleHKissAvailable = kissInstance != null && _sensibleCyuMethod != null;
 
             object eyeNeckEntry = ReflectionAccess.GetStaticMemberValue(sensibleType, "EyeNeckControl");
             object eyeNeckValue = ReflectionAccess.GetMemberValue(eyeNeckEntry, "Value");
@@ -148,34 +168,85 @@ namespace AutoKiss
             result.SensibleHFrenchKissState = frenchValue == null ? "unknown" : ReflectionAccess.NameOf(frenchValue);
         }
 
-        // CyuNoVR is diagnostic-only in AutoKiss. Reading its Enabled value lets the overlay
-        // distinguish an installed-but-disabled plugin from an active external tongue controller.
+        // CyuNoVR is diagnostic-only in AutoKiss. Its ConfigEntry discovery can require scanning
+        // plugin fields/properties and Unity objects, so perform that discovery once and retain the
+        // ConfigEntry object for cheap Value reads on later compatibility polls.
         private void DetectCyuNoVR(CompatibilityState result)
         {
-            Type loaderType = ReflectionAccess.FindLoadedType("Bero.CyuNoVR.CyuLoaderNoVR");
-            Type cyuType = ReflectionAccess.FindLoadedType("Bero.CyuNoVR.Cyu");
+            Type loaderType = _cyuNoVrLoaderType;
+            Type cyuType = _cyuNoVrType;
             result.CyuNoVRInstalled = loaderType != null || cyuType != null;
             if (!result.CyuNoVRInstalled)
             {
                 return;
             }
 
-            EnsureCyuNoVrTypes(loaderType, cyuType);
-
             bool enabled;
             if (TryReadNamedBool(loaderType, "Enabled", out enabled) ||
-                TryReadNamedBool(cyuType, "Enabled", out enabled) ||
-                TryReadConfigBoolFromTypes(_cyuNoVrTypes, "Settings", "Enabled", out enabled))
+                TryReadNamedBool(cyuType, "Enabled", out enabled))
             {
-                result.CyuNoVREnabledKnown = true;
-                result.CyuNoVREnabled = enabled;
-                result.CyuNoVRState = enabled ? "installed and enabled" : "installed but disabled";
+                SetCyuNoVrState(result, enabled);
+                return;
             }
-            else
+
+            if (_cyuNoVrEnabledEntry != null &&
+                TryReadConfigEntryBool(_cyuNoVrEnabledEntry, "Settings", "Enabled", out enabled))
             {
-                result.CyuNoVREnabledKnown = false;
-                result.CyuNoVREnabled = false;
-                result.CyuNoVRState = "installed; Enabled state unresolved";
+                SetCyuNoVrState(result, enabled);
+                return;
+            }
+
+            if (!_cyuNoVrConfigSearchCompleted)
+            {
+                EnsureCyuNoVrTypes(loaderType, cyuType);
+                object matchedEntry;
+                if (TryReadConfigBoolFromTypes(
+                    _cyuNoVrTypes, "Settings", "Enabled", out enabled, out matchedEntry))
+                {
+                    _cyuNoVrEnabledEntry = matchedEntry;
+                    _cyuNoVrConfigSearchCompleted = true;
+                    SetCyuNoVrState(result, enabled);
+                    return;
+                }
+                _cyuNoVrConfigSearchCompleted = true;
+            }
+
+            result.CyuNoVREnabledKnown = false;
+            result.CyuNoVREnabled = false;
+            result.CyuNoVRState = "installed; Enabled state unresolved";
+        }
+
+        private static void SetCyuNoVrState(CompatibilityState result, bool enabled)
+        {
+            result.CyuNoVREnabledKnown = true;
+            result.CyuNoVREnabled = enabled;
+            result.CyuNoVRState = enabled ? "installed and enabled" : "installed but disabled";
+        }
+
+        // Positive type results are retained by this manager; ReflectionAccess also negative-caches
+        // missing types until an AssemblyLoad event, so absent optional plugins no longer trigger
+        // repeated walks of every loaded assembly.
+        private void ResolveOptionalTypes()
+        {
+            if (_sensibleType == null)
+            {
+                _sensibleType = ReflectionAccess.FindLoadedType("KK_SensibleH.SensibleH");
+            }
+            if (_sensibleControllerType == null)
+            {
+                _sensibleControllerType = ReflectionAccess.FindLoadedType("KK_SensibleH.SensibleHController");
+            }
+            if (_sensibleKissType == null)
+            {
+                _sensibleKissType = ReflectionAccess.FindLoadedType("KK_SensibleH.Caress.Kiss");
+            }
+            if (_cyuNoVrLoaderType == null)
+            {
+                _cyuNoVrLoaderType = ReflectionAccess.FindLoadedType("Bero.CyuNoVR.CyuLoaderNoVR");
+            }
+            if (_cyuNoVrType == null)
+            {
+                _cyuNoVrType = ReflectionAccess.FindLoadedType("Bero.CyuNoVR.Cyu");
             }
         }
 
@@ -382,9 +453,15 @@ namespace AutoKiss
             }
         }
 
-        private static bool TryReadConfigBoolFromTypes(Type[] types, string expectedSection, string expectedKey, out bool value)
+        private static bool TryReadConfigBoolFromTypes(
+            Type[] types,
+            string expectedSection,
+            string expectedKey,
+            out bool value,
+            out object matchedEntry)
         {
             value = false;
+            matchedEntry = null;
             if (types == null)
             {
                 return false;
@@ -398,13 +475,15 @@ namespace AutoKiss
                     continue;
                 }
 
-                if (TryReadConfigBoolFromMembers(type, null, true, expectedSection, expectedKey, out value))
+                if (TryReadConfigBoolFromMembers(
+                    type, null, true, expectedSection, expectedKey, out value, out matchedEntry))
                 {
                     return true;
                 }
 
                 object instance = FindUnityObject(type);
-                if (instance != null && TryReadConfigBoolFromMembers(type, instance, false, expectedSection, expectedKey, out value))
+                if (instance != null && TryReadConfigBoolFromMembers(
+                    type, instance, false, expectedSection, expectedKey, out value, out matchedEntry))
                 {
                     return true;
                 }
@@ -413,9 +492,17 @@ namespace AutoKiss
             return false;
         }
 
-        private static bool TryReadConfigBoolFromMembers(Type type, object instance, bool isStatic, string expectedSection, string expectedKey, out bool value)
+        private static bool TryReadConfigBoolFromMembers(
+            Type type,
+            object instance,
+            bool isStatic,
+            string expectedSection,
+            string expectedKey,
+            out bool value,
+            out object matchedEntry)
         {
             value = false;
+            matchedEntry = null;
             BindingFlags flags = (isStatic ? BindingFlags.Static : BindingFlags.Instance) |
                 BindingFlags.Public | BindingFlags.NonPublic;
 
@@ -429,6 +516,7 @@ namespace AutoKiss
                 catch { continue; }
                 if (TryReadConfigEntryBool(candidate, expectedSection, expectedKey, out value))
                 {
+                    matchedEntry = candidate;
                     return true;
                 }
             }
@@ -447,6 +535,7 @@ namespace AutoKiss
                 catch { continue; }
                 if (TryReadConfigEntryBool(candidate, expectedSection, expectedKey, out value))
                 {
+                    matchedEntry = candidate;
                     return true;
                 }
             }
