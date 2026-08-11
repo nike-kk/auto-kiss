@@ -46,17 +46,27 @@ namespace AutoKiss
         private Type _handCtrlType;
         private Type _hFlagType;
         private MethodInfo _isKissActionMethod;
+        private MethodInfo _kissActionMethod;
+        private MethodInfo _dragActionMethod;
+        private MethodInfo _onCollisionMethod;
         private MethodInfo _addKissMethod;
         private MethodInfo _dragStartMethod;
         private MethodInfo _animatorRestartMethod;
         private string _isKissMethodIdentity = "";
+        private string _kissActionMethodIdentity = "";
+        private string _dragActionMethodIdentity = "";
+        private string _onCollisionMethodIdentity = "";
         private string _addKissMethodIdentity = "";
         private object _mouthClickValue;
+        private object _mouthTouchValue;
         private object _noneClickValue;
         private object _noneFinishValue;
         private object _originalClickValue;
         private string _boundContextIdentity = "";
         private string _patchedIsKissIdentity = "";
+        private string _patchedKissActionIdentity = "";
+        private string _patchedDragActionIdentity = "";
+        private string _patchedOnCollisionIdentity = "";
         private string _patchedAddKissIdentity = "";
         private bool _disposed;
         private bool _actionActive;
@@ -533,7 +543,9 @@ namespace AutoKiss
                 _log.LogInfo("AutoKiss action bridge ready: " + identity +
                     " | mode=" + ModeName +
                     " | kissEngineProvider=" + (_compatibility == null ? "AutoKiss" : _compatibility.State.KissEngineProvider.ToString()) +
-                    " | AibuRestart=" + (_animatorRestartMethod == null ? "unresolved" : MethodLabel(_animatorRestartMethod)));
+                    " | AibuRestart=" + (_animatorRestartMethod == null ? "unresolved" : MethodLabel(_animatorRestartMethod)) +
+                    " | AibuNativeStart=" + (IsAibuNativeStartReady ? "ready" : "unresolved") +
+                    " | AibuModePatch=" + (IsAibuContinuationPatchReady ? "ready" : "unresolved"));
             }
         }
 
@@ -561,6 +573,16 @@ namespace AutoKiss
                 return true;
             }
 
+            CompatibilityState currentCompatibility = _compatibility == null
+                ? CompatibilityState.Empty
+                : _compatibility.State;
+            if (_config.UseAibuKissMode.Value && IsAibuMode(ModeName) &&
+                currentCompatibility.KissEngineProvider == EffectiveKissEngineProvider.AutoKiss &&
+                (!IsAibuNativeStartReady || !IsAibuContinuationPatchReady))
+            {
+                reason = "dedicated Aibu kiss mode start/hold patch is not available";
+                return true;
+            }
 
             UpdateFinishGate(Mathf.Max(0f, deltaTime));
             bool keepKissThroughFinish = _actionActive && _actionIsAutomatic &&
@@ -655,12 +677,29 @@ namespace AutoKiss
                 _activeKissEngineProvider = compatibility.KissEngineProvider;
 
                 bool sensibleStarted = false;
+                bool nativeAibuStarted = false;
+                string nativeAibuReason = "";
                 try
                 {
-                    // The built-in AutoKiss engine uses the game's native AddKiss path.
-                    // SensibleH also expects that game state, so it is prepared first for
-                    // both providers before the optional SensibleH Cyu call is made.
-                    InvokeNoArgs(_addKissMethod, _hFlag);
+                    // The dedicated Aibu kiss mode uses the real HandCtrl mouth-entry path. It
+                    // initializes action=action, ctrl=drag, isKiss, the dedicated kiss camera, and
+                    // the other private state that HFlag.AddKiss()/DragStart() alone do not establish.
+                    // When UseAibuKissMode is disabled, Aibu deliberately uses the same generic
+                    // AddKiss/DragStart trigger path as the other H modes.
+                    if (_activeKissEngineProvider == EffectiveKissEngineProvider.AutoKiss &&
+                        IsAibuMode(ModeName) && _config.UseAibuKissMode.Value)
+                    {
+                        nativeAibuStarted = TryStartNativeAibuKiss(out nativeAibuReason);
+                        if (!nativeAibuStarted && IsAibuNativeStartReady)
+                        {
+                            throw new InvalidOperationException(nativeAibuReason);
+                        }
+                    }
+
+                    if (!nativeAibuStarted)
+                    {
+                        InvokeNoArgs(_addKissMethod, _hFlag);
+                    }
                 }
                 catch
                 {
@@ -674,6 +713,7 @@ namespace AutoKiss
 
                     _activeKissEngineProvider = EffectiveKissEngineProvider.SensibleH;
                     sensibleStarted = true;
+                    nativeAibuStarted = false;
                 }
 
                 bool addKissObserved = KissPatchGate.AddKissObservedCount > observedBefore;
@@ -686,16 +726,22 @@ namespace AutoKiss
                     }
                 }
 
-                InvokeNoArgs(_dragStartMethod, _hFlag);
+                if (!nativeAibuStarted)
+                {
+                    InvokeNoArgs(_dragStartMethod, _hFlag);
+                }
 
                 _actionActive = true;
+                UpdateAibuContinuationGate();
                 _lastStatus = "kiss action active via " + _activeKissEngineProvider;
                 _recoveryStatus = _aibuContext == null ? "not an aibu start" : "captured: " + _aibuContext.Summary;
                 reason = sensibleStarted
                     ? "SensibleH Cyu provider invoked"
-                    : addKissObserved
-                        ? "game AddKiss/DragStart bridge invoked"
-                        : "AutoKiss engine invoked without AddKiss observation";
+                    : nativeAibuStarted
+                        ? nativeAibuReason
+                        : addKissObserved
+                            ? "game AddKiss/DragStart bridge invoked"
+                            : "AutoKiss engine invoked without AddKiss observation";
                 _log.LogInfo("AutoKiss started kiss action: " + reason +
                     " | mode=" + ModeName +
                     " | animation=" + AnimationName +
@@ -705,6 +751,7 @@ namespace AutoKiss
             catch (Exception ex)
             {
                 KissPatchGate.ForceKissAction = false;
+                KissPatchGate.SetAibuContinuation(null, false);
                 ClearOwnedMouthClick();
                 RestoreOriginalClickIfSafe();
                 _actionActive = false;
@@ -744,6 +791,7 @@ namespace AutoKiss
                 }
 
                 KissPatchGate.ForceKissAction = true;
+                UpdateAibuContinuationGate();
 
                 if (FinishActionOwnsInputWhileKissContinues)
                 {
@@ -776,6 +824,7 @@ namespace AutoKiss
         {
             bool wasActive = _actionActive || KissPatchGate.ForceKissAction;
             KissPatchGate.ForceKissAction = false;
+            KissPatchGate.SetAibuContinuation(null, false);
             _actionActive = false;
             _actionIsAutomatic = false;
             _activeKissEngineProvider = EffectiveKissEngineProvider.AutoKiss;
@@ -830,6 +879,7 @@ namespace AutoKiss
         {
             bool wasActive = _actionActive || KissPatchGate.ForceKissAction;
             KissPatchGate.ForceKissAction = false;
+            KissPatchGate.SetAibuContinuation(null, false);
             _actionActive = false;
             _actionIsAutomatic = false;
             _activeKissEngineProvider = EffectiveKissEngineProvider.AutoKiss;
@@ -881,6 +931,7 @@ namespace AutoKiss
 
             Stop("plugin disposed", false);
             CancelRecovery("plugin disposed");
+            KissPatchGate.SetAibuContinuation(null, false);
             _disposed = true;
             if (ReferenceEquals(FinishAnimationPatchGate.Observer, this))
             {
@@ -895,9 +946,15 @@ namespace AutoKiss
         private void BindMembers()
         {
             _isKissActionMethod = ReflectionAccess.FindMethod(_handCtrlType, "IsKissAction", 0);
+            _kissActionMethod = ReflectionAccess.FindMethod(_handCtrlType, "KissAction", 0);
+            _dragActionMethod = ReflectionAccess.FindMethod(_handCtrlType, "DragAction", 0);
+            _onCollisionMethod = ReflectionAccess.FindMethod(_handCtrlType, "OnCollision", 0);
             _addKissMethod = ReflectionAccess.FindMethod(_hFlagType, "AddKiss", 0);
             _dragStartMethod = ReflectionAccess.FindMethod(_hFlagType, "DragStart", 0);
             _isKissMethodIdentity = MethodIdentity(_isKissActionMethod);
+            _kissActionMethodIdentity = MethodIdentity(_kissActionMethod);
+            _dragActionMethodIdentity = MethodIdentity(_dragActionMethod);
+            _onCollisionMethodIdentity = MethodIdentity(_onCollisionMethod);
             _addKissMethodIdentity = MethodIdentity(_addKissMethod);
             _animatorRestartMethod = FindFirstMethod(_handCtrlType,
                 new string[] { "AnimatrotRestrart", "AnimatorRestart", "AnimatorRestrart" },
@@ -907,6 +964,7 @@ namespace AutoKiss
             _finishAnimator = ResolveFinishAnimator();
 
             _mouthClickValue = null;
+            _mouthTouchValue = null;
             _noneClickValue = null;
             _noneFinishValue = null;
             Type clickType = ReflectionAccess.GetMemberType(_hFlagType, "click");
@@ -914,6 +972,12 @@ namespace AutoKiss
             {
                 _mouthClickValue = ReflectionAccess.FindEnumValue(clickType, "mouth");
                 _noneClickValue = ReflectionAccess.FindEnumValue(clickType, "none");
+            }
+
+            Type touchType = ReflectionAccess.GetMemberType(_handCtrlType, "selectKindTouch");
+            if (touchType != null && touchType.IsEnum)
+            {
+                _mouthTouchValue = ReflectionAccess.FindEnumValue(touchType, "mouth");
             }
 
             Type finishType = ReflectionAccess.GetMemberType(_hFlagType, "finish");
@@ -935,6 +999,63 @@ namespace AutoKiss
                     HarmonyMethod prefix = new HarmonyMethod(typeof(KissPatchGate), "IsKissActionPrefix");
                     HarmonyPatchCompat.Patch(_harmony, _isKissActionMethod, prefix, null, null, null, null);
                     _patchedIsKissIdentity = identity;
+                }
+            }
+
+            if (_dragActionMethod != null)
+            {
+                string identity = _dragActionMethodIdentity;
+                if (!String.Equals(identity, _patchedDragActionIdentity, StringComparison.Ordinal))
+                {
+                    try
+                    {
+                        HarmonyMethod transpiler = new HarmonyMethod(typeof(KissPatchGate), "DragActionTranspiler");
+                        HarmonyPatchCompat.Patch(_harmony, _dragActionMethod, null, null, transpiler, null, null);
+                        _patchedDragActionIdentity = identity;
+                    }
+                    catch (Exception ex)
+                    {
+                        _patchedDragActionIdentity = "";
+                        _log.LogWarning("AutoKiss could not patch Aibu DragAction continuation path: " + ex.Message);
+                    }
+                }
+            }
+
+            if (_kissActionMethod != null)
+            {
+                string identity = _kissActionMethodIdentity;
+                if (!String.Equals(identity, _patchedKissActionIdentity, StringComparison.Ordinal))
+                {
+                    try
+                    {
+                        HarmonyMethod transpiler = new HarmonyMethod(typeof(KissPatchGate), "KissActionTranspiler");
+                        HarmonyPatchCompat.Patch(_harmony, _kissActionMethod, null, null, transpiler, null, null);
+                        _patchedKissActionIdentity = identity;
+                    }
+                    catch (Exception ex)
+                    {
+                        _patchedKissActionIdentity = "";
+                        _log.LogWarning("AutoKiss could not patch optional Aibu KissAction fallback path: " + ex.Message);
+                    }
+                }
+            }
+
+            if (_onCollisionMethod != null)
+            {
+                string identity = _onCollisionMethodIdentity;
+                if (!String.Equals(identity, _patchedOnCollisionIdentity, StringComparison.Ordinal))
+                {
+                    try
+                    {
+                        HarmonyMethod transpiler = new HarmonyMethod(typeof(KissPatchGate), "OnCollisionTranspiler");
+                        HarmonyPatchCompat.Patch(_harmony, _onCollisionMethod, null, null, transpiler, null, null);
+                        _patchedOnCollisionIdentity = identity;
+                    }
+                    catch (Exception ex)
+                    {
+                        _patchedOnCollisionIdentity = "";
+                        _log.LogWarning("AutoKiss could not patch native Aibu mouth-start path: " + ex.Message);
+                    }
                 }
             }
 
@@ -1731,6 +1852,87 @@ namespace AutoKiss
                 return "-";
             }
             return method.Name + "(" + method.GetParameters().Length + ")";
+        }
+
+
+        private bool TryStartNativeAibuKiss(out string reason)
+        {
+            reason = "";
+            if (!IsAibuMode(ModeName) || _activeKissEngineProvider != EffectiveKissEngineProvider.AutoKiss)
+            {
+                reason = "not native Aibu";
+                return false;
+            }
+            if (!IsAibuNativeStartReady)
+            {
+                reason = "native Aibu start path unavailable";
+                return false;
+            }
+            if (!ReflectionAccess.SetMemberValue(_handCtrl, _mouthTouchValue, "selectKindTouch"))
+            {
+                reason = "failed to select native Aibu mouth target";
+                return false;
+            }
+
+            try
+            {
+                KissPatchGate.BeginNativeAibuStart(_handCtrl);
+                InvokeNoArgs(_onCollisionMethod, _handCtrl);
+            }
+            finally
+            {
+                KissPatchGate.EndNativeAibuStart();
+            }
+
+            object rawKiss = ReflectionAccess.GetMemberValue(_handCtrl, "isKiss");
+            bool nativeKiss = rawKiss is bool && (bool)rawKiss;
+            object rawAction = ReflectionAccess.GetMemberValue(_handCtrl, "action");
+            bool actionOwned = String.Equals(ReflectionAccess.NameOf(rawAction), "action", StringComparison.OrdinalIgnoreCase);
+            if (!nativeKiss && !actionOwned)
+            {
+                reason = "native Aibu mouth action was not accepted by the game";
+                return false;
+            }
+
+            reason = "native HandCtrl.OnCollision mouth action started";
+            return true;
+        }
+
+        private bool IsAibuNativeStartReady
+        {
+            get
+            {
+                return _onCollisionMethod != null && _mouthTouchValue != null &&
+                    KissPatchGate.OnCollisionMouseDownReplacementCount > 0 &&
+                    String.Equals(_patchedOnCollisionIdentity, _onCollisionMethodIdentity, StringComparison.Ordinal);
+            }
+        }
+
+        private bool IsAibuContinuationPatchReady
+        {
+            get
+            {
+                // Native mouth actions use ctrl=drag in KK/KKS. DragAction is therefore the
+                // required hold path; KissAction remains patched only as a compatibility fallback.
+                return _dragActionMethod != null && KissPatchGate.DragActionMouseButtonReplacementCount > 0 &&
+                    String.Equals(_patchedDragActionIdentity, _dragActionMethodIdentity, StringComparison.Ordinal);
+            }
+        }
+
+        private bool ShouldUseAibuKissMode
+        {
+            get
+            {
+                return _actionActive && _actionIsAutomatic && _config.UseAibuKissMode.Value &&
+                    _activeKissEngineProvider == EffectiveKissEngineProvider.AutoKiss &&
+                    IsAibuMode(ModeName) && IsAibuContinuationPatchReady &&
+                    !FinishActionOwnsInputWhileKissContinues;
+            }
+        }
+
+        private void UpdateAibuContinuationGate()
+        {
+            KissPatchGate.SetAibuContinuation(_handCtrl, ShouldUseAibuKissMode);
         }
 
         private bool IsModeEnabled(string modeName, out string reason)

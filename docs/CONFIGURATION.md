@@ -1,4 +1,4 @@
-# Configuration Reference
+﻿# Configuration Reference
 
 Configuration files:
 
@@ -13,10 +13,11 @@ KKS: BepInEx/config/com.autokiss.kks.cfg
 | --- | ---: | --- |
 | `Enabled` | `true` | Master switch. Disabling it releases plugin-owned state. |
 | `AutoKissEnabled` | `true` | Enables automatic kissing while the plugin remains loaded. |
-| `AlwaysKiss` | `false` | When `AutoKissEnabled` is also enabled, continuously keeps kissing active in enabled H modes and bypasses camera/proximity entry and exit conditions. |
+| `AlwaysKiss` | `false` | When `AutoKissEnabled` is also enabled, keeps automatic kiss ownership active in enabled H modes and bypasses camera/proximity entry and exit conditions. Aibu dedicated kiss mode is controlled separately by `UseAibuKissMode`. |
+| `UseAibuKissMode` | `true` | Uses the game's dedicated Aibu kiss mode, including its kiss camera and held native mouth action. When disabled, Aibu uses the generic AutoKiss trigger path. |
 | `DebugMode` | `false` | Exposes debug-only settings and tools. |
 
-With `AlwaysKiss = false`, the normal proximity state machine is used. With `AlwaysKiss = true`, camera position, viewport, angle, distance, `EnterHoldSeconds`, `ExitGraceSeconds`, and proximity-based position-change checks no longer control whether the kiss is active. Mode filters, finish-action policy, provider safety checks, and conflicting H actions still apply.
+With `AlwaysKiss = false`, the normal proximity state machine is used. With `AlwaysKiss = true`, camera position, viewport, angle, distance, `EnterHoldSeconds`, `ExitGraceSeconds`, and proximity-based position-change checks no longer control AutoKiss ownership. Mode filters, finish-action policy, provider safety checks, and conflicting H actions still apply. In Aibu, `UseAibuKissMode` separately decides whether AutoKiss enters and maintains the game's dedicated Aibu kiss mode or uses the generic trigger path.
 
 In multi-partner scenes, `AlwaysKiss` stays on the H scene's primary `hand` / `lstFemale[0]` partner rather than switching the logical target based on camera proximity.
 
@@ -24,9 +25,11 @@ In multi-partner scenes, `AlwaysKiss` stays on the H scene's primary `hand` / `l
 
 | Setting | Default |
 | --- | ---: |
-| `EnableInAibu` | `true` |
+| `EnableInAibu` | `false` |
 | `EnableInHoushi` | `false` |
 | `EnableInSonyu` | `true` |
+
+Aibu is disabled by default because `UseAibuKissMode = true` together with `AlwaysKiss = true` can keep the dedicated Aibu kiss camera/input state active continuously. If normal H-scene controls become unavailable, press `F1` to open Configuration Manager or use `ToggleAlwaysKissKey` (`K` by default) to turn `AlwaysKiss` off.
 
 ## 03 - Distance
 
@@ -58,11 +61,18 @@ The default configuration requires a stable entry for `0.25` seconds and allows 
 
 `FinishRequestConfirmSeconds` limits how long an unconfirmed finish edge remains pending. `FinishReturnStableSeconds` controls the stable return period before the finish gate is released.
 
-## 06 - Aibu recovery
+## 06 - Aibu
 
-Controls capture and restoration of the active Aibu item after a plugin-owned kiss.
+| Setting | Default | Description |
+| --- | ---: | --- |
+| `RestoreAibuContext` | `true` | Captures and restores the previous Aibu item after a plugin-owned kiss. |
+| `RestartAibuItem` | `true` | Restarts the captured Aibu item when the game method is available. |
+| `BlockExistingMouthAction` | `true` | Prevents AutoKiss from starting over an already-selected mouth action. |
+| `RestoreDelaySeconds` | `0.12` | Delay before restoring the captured Aibu item. |
 
-The recovery path is conservative: it restores only the captured item when the same H-scene context remains valid.
+With `UseAibuKissMode = true` (the default), AutoKiss enters the game's native `HandCtrl.OnCollision()` mouth path so the game initializes `action`, `ctrl=drag`, `isKiss`, and the dedicated Aibu kiss camera exactly as it does for a real mouth click. AutoKiss then reports left button 0 as held only inside that primary HandCtrl's drag action while it owns the kiss. With `UseAibuKissMode = false`, AutoKiss does not enter that dedicated mouth path and instead uses the generic `AddKiss` / `DragStart` trigger used by the other H modes. Other Aibu input and other `HandCtrl` instances remain unmodified.
+
+This setting is independent of `AlwaysKiss`: `AlwaysKiss` controls spatial entry/exit ownership, while `UseAibuKissMode` chooses the Aibu-specific game-side kiss implementation. The recovery path remains conservative and restores only the captured item when the same H-scene context remains valid.
 
 ## 07 - Gaze and eyes
 
@@ -92,14 +102,16 @@ The automatic-kiss policy (proximity or AlwaysKiss), finish policy, mode filters
 
 ## 09 - Shortcuts
 
-All shortcuts default to `Not Set`.
+`ToggleAlwaysKissKey` defaults to `K`. All other shortcuts default to `Not Set`.
 
 | Setting | Availability |
 | --- | --- |
-| `ToggleAutoKissKey` | Normal configuration |
-| `ToggleOverlayKey` | Debug Mode only |
-| `CycleTargetKey` | Debug Mode only |
-| `ManualKissKey` | Debug Mode only |
+| `ToggleAutoKissKey` | Normal configuration; default `Not Set` |
+| `ToggleAlwaysKissKey` | Normal configuration; default `K` |
+| `ToggleAibuKissModeKey` | Normal configuration; default `Not Set` |
+| `ToggleOverlayKey` | Debug Mode only; default `Not Set` |
+| `CycleTargetKey` | Debug Mode only; default `Not Set` |
+| `ManualKissKey` | Debug Mode only; default `Not Set` |
 
 ## 10 - Debug
 
@@ -114,3 +126,7 @@ It includes:
 - debug-only shortcuts.
 
 AutoKiss does not write snapshot files.
+
+### Editing settings during an H scene
+
+BepInEx Configuration Manager and the game's own `Config` scene have input priority over AutoKiss. Entering either settings UI releases a currently AutoKiss-owned kiss, suppresses new automatic starts/resumes, and keeps suppression active for a short `0.25 s` transition grace after the UI closes. This prevents the dedicated Aibu kiss camera and `GameCursor` state from competing with either settings interface during UI transitions.

@@ -1,4 +1,4 @@
-// AutoKiss source file: Plugin.cs
+﻿// AutoKiss source file: Plugin.cs
 // Purpose: Defines the BepInEx entry point, public configuration enums, and the complete user-facing configuration surface.
 // Notes: User-visible defaults and setting order are centralized here to keep configuration behavior predictable.
 
@@ -48,7 +48,7 @@ namespace AutoKiss
         public const string PluginGuid = "com.autokiss.kk";
 #endif
         public const string PluginName = "AutoKiss";
-        public const string PluginVersion = "0.2.0";
+        public const string PluginVersion = "0.3.0";
 
         // One session owns all mutable runtime state. Keeping it behind the plugin entry point
         // makes Unity lifecycle cleanup predictable when the plugin or scene is unloaded.
@@ -64,9 +64,9 @@ namespace AutoKiss
             _session = new AutoKissSession(Settings, Logger);
 
 #if KKS
-            Logger.LogInfo("AutoKiss v0.2.0 loaded for Koikatsu Sunshine.");
+            Logger.LogInfo("AutoKiss v0.3.0 loaded for Koikatsu Sunshine.");
 #else
-            Logger.LogInfo("AutoKiss v0.2.0 loaded for Koikatsu.");
+            Logger.LogInfo("AutoKiss v0.3.0 loaded for Koikatsu.");
 #endif
         }
 
@@ -113,7 +113,7 @@ namespace AutoKiss
         private const string DistanceSection = "03 - Distance";
         private const string DetectionSection = "04 - Detection";
         private const string FinishSection = "05 - Finish actions";
-        private const string AibuSection = "06 - Aibu recovery";
+        private const string AibuSection = "06 - Aibu";
         private const string GazeSection = "07 - Gaze and eyes";
         private const string CompatibilitySection = "08 - Compatibility";
         private const string ShortcutsSection = "09 - Shortcuts";
@@ -154,6 +154,7 @@ namespace AutoKiss
         internal readonly ConfigEntry<float> FinishRequestConfirmSeconds;
         internal readonly ConfigEntry<float> FinishReturnStableSeconds;
 
+        internal readonly ConfigEntry<bool> UseAibuKissMode;
         internal readonly ConfigEntry<bool> RestoreAibuContext;
         internal readonly ConfigEntry<bool> RestartAibuItem;
         internal readonly ConfigEntry<bool> BlockExistingMouthAction;
@@ -175,6 +176,8 @@ namespace AutoKiss
         internal readonly ConfigEntry<GazeProviderPreference> GazeProvider;
 
         internal readonly ConfigEntry<KeyboardShortcut> ToggleAutoKissKey;
+        internal readonly ConfigEntry<KeyboardShortcut> ToggleAlwaysKissKey;
+        internal readonly ConfigEntry<KeyboardShortcut> ToggleAibuKissModeKey;
         internal readonly ConfigEntry<KeyboardShortcut> ToggleOverlayKey;
         internal readonly ConfigEntry<KeyboardShortcut> CycleTargetKey;
         internal readonly ConfigEntry<KeyboardShortcut> ManualKissKey;
@@ -198,15 +201,17 @@ namespace AutoKiss
             Enabled = Bind(config, GeneralSection, "Enabled", true,
                 "Master switch for the plugin. Turning this off immediately releases any kiss action owned by AutoKiss.", 1000);
             AutoKissEnabled = Bind(config, GeneralSection, "AutoKissEnabled", true,
-                "Enable automatic kissing while the plugin itself remains loaded. AlwaysKiss changes this from proximity-triggered behavior to continuous kissing.", 990);
+                "Enable automatic kissing while the plugin itself remains loaded. AlwaysKiss changes the spatial policy from proximity-triggered behavior to continuous ownership.", 990);
             AlwaysKiss = Bind(config, GeneralSection, "AlwaysKiss", false,
-                "Continuously keep a kiss active in enabled H modes, regardless of camera position, viewport, angles, or distance. AutoKissEnabled must also be enabled.", 985);
+                "Keep automatic kiss ownership active in enabled H modes regardless of camera position, viewport, angles, or distance. Aibu can optionally use the game's dedicated kiss mode via UseAibuKissMode.", 988);
+            UseAibuKissMode = Bind(config, GeneralSection, "UseAibuKissMode", true,
+                "Use the game's dedicated Aibu kiss mode, including its kiss camera and held native mouth action. Disable this to use the generic AutoKiss trigger path in Aibu.", 985);
             DebugMode = Bind(config, GeneralSection, "DebugMode", false,
                 "Expose diagnostic settings and tools. Reopen Configuration Manager after changing this value; a restart may be required by some Configuration Manager versions.", 980);
 
             // Mode filters apply to both proximity-triggered and continuous automatic kissing.
-            EnableInAibu = Bind(config, ModesSection, "EnableInAibu", true,
-                "Allow automatic kissing in Aibu mode.", 900);
+            EnableInAibu = Bind(config, ModesSection, "EnableInAibu", false,
+                "Allow automatic kissing in Aibu mode. Disabled by default. When UseAibuKissMode and AlwaysKiss are both enabled, the dedicated Aibu kiss camera can keep normal H-scene controls unavailable; press F1 to open settings or press the AlwaysKiss shortcut (K by default) to turn AlwaysKiss off.", 900);
             EnableInHoushi = Bind(config, ModesSection, "EnableInHoushi", false,
                 "Allow automatic kissing in Houshi modes. Disabled by default.", 890);
             EnableInSonyu = Bind(config, ModesSection, "EnableInSonyu", true,
@@ -304,15 +309,20 @@ namespace AutoKiss
             GazeProvider = Bind(config, CompatibilitySection, "GazeProvider", GazeProviderPreference.Auto,
                 "Auto yields gaze ownership to operational SensibleH when its EyeNeck control is enabled; otherwise AutoKiss owns gaze. Explicit providers fall back safely when unavailable.", 90);
 
-            // Shortcuts are intentionally unassigned so the plugin does not capture keys by default.
+            // AlwaysKiss has an escape key by default because dedicated Aibu kiss mode can own
+            // the normal H-scene cursor until the continuous kiss policy is disabled.
             ToggleAutoKissKey = Bind(config, ShortcutsSection, "ToggleAutoKissKey",
-                new KeyboardShortcut(KeyCode.None), "Toggle automatic kissing at runtime, including AlwaysKiss mode.", 50);
+                new KeyboardShortcut(KeyCode.None), "Toggle automatic kissing at runtime, including AlwaysKiss mode.", 60);
+            ToggleAlwaysKissKey = Bind(config, ShortcutsSection, "ToggleAlwaysKissKey",
+                new KeyboardShortcut(KeyCode.K), "Toggle AlwaysKiss. Turning it off also releases the current AutoKiss-owned kiss so normal H-scene controls can recover.", 50);
+            ToggleAibuKissModeKey = Bind(config, ShortcutsSection, "ToggleAibuKissModeKey",
+                new KeyboardShortcut(KeyCode.None), "Toggle use of the game's dedicated Aibu kiss mode. Not assigned by default.", 40);
             ToggleOverlayKey = Bind(config, ShortcutsSection, "ToggleOverlayKey",
-                new KeyboardShortcut(KeyCode.None), "Toggle the diagnostic overlay. Available only in Debug Mode.", 40, true);
+                new KeyboardShortcut(KeyCode.None), "Toggle the diagnostic overlay. Available only in Debug Mode.", 30, true);
             CycleTargetKey = Bind(config, ShortcutsSection, "CycleTargetKey",
-                new KeyboardShortcut(KeyCode.None), "Cycle the selected female target when more than one is present. Available only in Debug Mode.", 30, true);
+                new KeyboardShortcut(KeyCode.None), "Cycle the selected female target when more than one is present. Available only in Debug Mode.", 20, true);
             ManualKissKey = Bind(config, ShortcutsSection, "ManualKissKey",
-                new KeyboardShortcut(KeyCode.None), "Manually start or stop the kiss engine for testing. Available only in Debug Mode.", 20, true);
+                new KeyboardShortcut(KeyCode.None), "Manually start or stop the kiss engine for testing. Available only in Debug Mode.", 10, true);
 
             // Debug entries are hidden from Configuration Manager unless DebugMode is enabled.
             Overlay = Bind(config, DebugSection, "Overlay", false,

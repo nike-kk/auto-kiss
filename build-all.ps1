@@ -36,8 +36,8 @@ if ([String]::IsNullOrWhiteSpace($KKSGameRoot)) {
 & $buildScript -Target KKS -GameRoot $KKSGameRoot -Configuration $Configuration -MSBuild $MSBuild
 
 $releaseFiles = @(
-    (Join-Path $root 'dist\AutoKiss_v0.2.0_KK.zip'),
-    (Join-Path $root 'dist\AutoKiss_v0.2.0_KKS.zip')
+    (Join-Path $root 'dist\AutoKiss_v0.3.0_KK.zip'),
+    (Join-Path $root 'dist\AutoKiss_v0.3.0_KKS.zip')
 )
 
 # Generate checksums only after both release archives exist.

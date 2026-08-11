@@ -94,6 +94,7 @@
     <Compile Include="Runtime\FemaleResolver.cs" />
     <Compile Include="Runtime\DesktopCameraResolver.cs" />
     <Compile Include="Runtime\RuntimeUtil.cs" />
+    <Compile Include="Runtime\InputUiGate.cs" />
     <Compile Include="Runtime\ReflectionAccess.cs" />
     <Compile Include="Runtime\KissPatchGate.cs" />
     <Compile Include="Runtime\HarmonyPatchCompat.cs" />

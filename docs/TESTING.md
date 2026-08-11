@@ -12,13 +12,13 @@ Run the relevant checklist before publishing a release archive.
 ## Basic loading
 
 - Launch the target game with only the matching AutoKiss DLL.
-- Confirm `AutoKiss v0.2.0 loaded` in `BepInEx/LogOutput.log`.
+- Confirm `AutoKiss v0.3.0 loaded` in `BepInEx/LogOutput.log`.
 - Confirm the expected configuration filename.
 - Confirm that `Enabled = false` releases plugin-owned kiss and gaze state.
 
 ## Mode behavior
 
-- Aibu enabled by default.
+- Aibu disabled by default.
 - Houshi disabled by default.
 - Sonyu enabled by default.
 - Verify each mode after toggling its setting.
@@ -70,6 +70,8 @@ Run the relevant checklist before publishing a release archive.
 - Set `AutoKissEnabled = false` while `AlwaysKiss = true` and confirm the automatic kiss stops; `AlwaysKiss` is not an independent master switch.
 - Set `AlwaysKiss = false` again and confirm normal proximity entry/exit behavior returns.
 - Exercise all four `FinishDuringAutoKiss` policies. For `AllowFinishAndStopKiss`, confirm AutoKiss reacquires the kiss after the finish sequence becomes safe again.
+- Press the default `K` shortcut during an AlwaysKiss-owned action and confirm `AlwaysKiss` turns OFF and the current plugin-owned kiss is released immediately. Press it again and confirm `AlwaysKiss` turns ON.
+- Assign `ToggleAibuKissModeKey`, toggle it during Aibu, and confirm disabling the dedicated Aibu mode releases an active dedicated Aibu kiss before the setting changes to the generic path.
 
 ## Finish policies
 
@@ -88,6 +90,21 @@ Verify OLoop, sameW/sameS, inside/outside, and return to a normal animation.
 - Change position while still inside the start envelope.
 - Confirm that AutoKiss continues or immediately resumes.
 - Change position outside the start envelope and confirm that AutoKiss does not force continuation.
+
+## Dedicated Aibu kiss mode
+
+Test this on both KK and KKS.
+
+- Enable Aibu explicitly. With the default `UseAibuKissMode = true`, start an Aibu kiss without holding the physical left mouse button and confirm the dedicated Aibu kiss remains active.
+- Confirm the start uses the normal game Aibu kiss camera and does not cycle repeatedly between kiss start and immediate cleanup.
+- Set `UseAibuKissMode = false`, start another Aibu kiss, and confirm AutoKiss uses the generic trigger path rather than entering the dedicated Aibu kiss camera/held-mouth mode.
+- While the dedicated Aibu kiss mode is active, confirm the game uses its normal Aibu kiss camera and does not immediately restore the pre-kiss camera merely because the mouse button is up.
+- Move out of the proximity exit envelope with `AlwaysKiss = false` and confirm AutoKiss releases the continuation gate and the game exits the kiss normally.
+- With `AlwaysKiss = true`, confirm the Aibu kiss remains active regardless of camera position when `UseAibuKissMode = true`.
+- With `AlwaysKiss = true` and `UseAibuKissMode = false`, confirm the dedicated Aibu input/camera path is not used; the two settings remain independent.
+- Exercise finish actions and position changes and confirm the continuation gate is released whenever AutoKiss yields or stops.
+- In a multi-female scene, confirm only the primary AutoKiss-owned `HandCtrl` is affected.
+- Disable `UseAibuKissMode` during an active dedicated Aibu kiss and confirm AutoKiss releases the current kiss so normal H-scene input can recover.
 
 ## Aibu recovery
 
@@ -114,6 +131,15 @@ Verify OLoop, sameW/sameS, inside/outside, and return to a normal animation.
 - Installed and enabled.
 - Confirm that AutoKiss does not control tongue or French-kiss presentation.
 
+## Settings UI input safety
+
+- Open BepInEx Configuration Manager while AutoKiss is armed in an H scene.
+- Toggle `AlwaysKiss` from OFF to ON while the Configuration Manager window remains open. Confirm no new automatic kiss starts, the cursor remains usable in the settings UI, and settings/keyboard interaction is not disrupted by AutoKiss.
+- If an AutoKiss-owned kiss is already active when Configuration Manager opens, confirm the kiss is released so the settings UI receives normal input.
+- Close Configuration Manager and immediately transition to the game's own settings (`Config`) scene. Confirm AutoKiss does not reacquire a kiss during the transition or while the game settings are open.
+- Return to the H scene and confirm acquisition resumes only after the short UI transition grace has elapsed.
+- Repeat with `AlwaysKiss = false` while the camera is already inside the proximity start envelope; automatic acquisition must likewise wait until settings UI ownership is released.
+
 ## Performance regression
 
 - In a populated H scene, leave AutoKiss enabled for several minutes without starting a kiss and confirm there is no regular sub-second or approximately one-second hitch.
@@ -125,7 +151,7 @@ Verify OLoop, sameW/sameS, inside/outside, and return to a normal animation.
 
 ## Debug behavior
 
-- Confirm all shortcuts are initially unassigned.
+- Confirm `ToggleAlwaysKissKey` defaults to `K` and all other shortcuts, including `ToggleAibuKissModeKey`, default to `Not Set`.
 - Confirm the diagnostics overlay is initially disabled.
 - Confirm debug-only entries are hidden when Debug Mode is disabled.
 - Confirm no snapshot file is created.

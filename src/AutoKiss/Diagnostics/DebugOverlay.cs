@@ -26,14 +26,14 @@ namespace AutoKiss
             GUI.Box(rect, GUIContent.none, _boxStyle);
 
             GUILayout.BeginArea(new Rect(rect.x + 12f, rect.y + 8f, rect.width - 24f, rect.height - 16f));
-            GUILayout.Label("AutoKiss v0.2.0 — diagnostics", _headerStyle);
-            GUILayout.Label("Shortcuts are unassigned by default. Configure diagnostic keys in Debug Mode.", _labelStyle);
+            GUILayout.Label("AutoKiss v0.3.0 — diagnostics", _headerStyle);
+            GUILayout.Label("AlwaysKiss defaults to K; other shortcuts are unassigned. Configure diagnostic keys in Debug Mode.", _labelStyle);
             GUILayout.Label("SensibleH activity and ownership are resolved at runtime. AutoKiss does not control tongue or FrenchKiss effects.", _labelStyle);
 
             KissRuntimeState kiss = state.Kiss ?? KissRuntimeState.Empty;
             GUILayout.Space(4f);
             GUILayout.Label("State: " + Safe(kiss.State) + " | Auto=" + kiss.RuntimeEnabled +
-                " | Always=" + kiss.AlwaysKiss + " | Active=" + kiss.ActionActive +
+                " | Always=" + kiss.AlwaysKiss + " | AibuMode=" + kiss.UseAibuKissMode + " | Active=" + kiss.ActionActive +
                 " | Bridge=" + kiss.BridgeReady, _labelStyle);
             GUILayout.Label("Decision: " + Safe(kiss.Decision), _labelStyle);
 
@@ -89,6 +89,7 @@ namespace AutoKiss
             Line(builder, "Finish policy", Safe(kiss.FinishPolicy));
             Line(builder, "Finish gate", Safe(kiss.FinishGateStatus));
             Line(builder, "AlwaysKiss", kiss.AlwaysKiss.ToString());
+            Line(builder, "Use Aibu kiss mode", kiss.UseAibuKissMode.ToString());
             Line(builder, "Continue position changes", kiss.ContinueAcrossPositionChanges.ToString());
             Line(builder, "Mode / animation", Safe(kiss.ModeName) + " / " + Safe(kiss.AnimationName));
             Line(builder, "Kiss state", Safe(kiss.State) + "  starts=" + kiss.StartCount);

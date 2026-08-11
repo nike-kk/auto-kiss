@@ -120,6 +120,21 @@ When `AutoKissEnabled` is off and no manual plugin-owned kiss or active diagnost
 
 `AlwaysKiss` reuses the same controller and game-side bridge but bypasses the spatial entry/exit envelope. It still refreshes the H action context, applies mode filters, respects finish policy, and yields to unsafe/conflicting game actions. Position or camera changes do not stop an AlwaysKiss-owned action solely because spatial data changed.
 
+
+## Dedicated Aibu kiss mode
+
+`UseAibuKissMode` selects an Aibu-specific bridge. In the native KK flow, a mouth click is initialized by `HandCtrl.OnCollision()`: that path sets the private hand state (`action=action`, `ctrl=drag`, `isKiss=true`), switches to the Aibu kiss camera, and calls `AddKiss()`. The earlier `AddKiss()`/`DragStart()`-only bridge did not initialize that private state, so `HAibu` could enter `K_Touch`/`K_Loop` and then immediately leave when it observed `hand.action == none`.
+
+The native mouth action then runs through `HandCtrl.DragAction()`. `DragAction()` calls `FinishDrag()` and `FinishAction()` when the physical left mouse button is no longer held. When `UseAibuKissMode = true`, AutoKiss therefore uses two narrow Harmony gates:
+
+- `HandCtrl.OnCollision()` has only its `Input.GetMouseButtonDown(int)` calls wrapped. During the single AutoKiss start invocation, button 0 is reported as pressed for the exact primary `HandCtrl`; this lets the game execute its own complete mouth-start sequence instead of AutoKiss reconstructing private state manually.
+- `HandCtrl.DragAction()` has only its `Input.GetMouseButton(int)` calls wrapped. While AutoKiss owns an automatic Aibu kiss and `UseAibuKissMode` is enabled, button 0 is reported as held for that same primary `HandCtrl`.
+- `HandCtrl.KissAction()` receives the same held-button wrapper only as a compatibility fallback for game variants; the normal native Aibu mouth path uses `ctrl=drag` and therefore `DragAction()`.
+- every wrapper falls through to the real Unity input state outside its narrowly scoped AutoKiss gate, so ordinary clicks, other Aibu actions, and secondary `HandCtrl` instances remain unmodified.
+- stop, finish takeover, context replacement, disposal, or disabling `UseAibuKissMode` releases the hold gate and lets the game's normal `DragAction()` cleanup run.
+
+`UseAibuKissMode` defaults to `true`. Setting it to `false` bypasses the dedicated native Aibu mouth-entry/hold path and uses the generic `AddKiss` / `DragStart` bridge instead. This remains independent of `AlwaysKiss`, which only controls spatial start/stop ownership.
+
 ## Distance model
 
 Optical distance is the default trigger metric:
@@ -149,3 +164,7 @@ AutoKiss does not implement:
 - VR support.
 
 These exclusions keep the plugin focused and reduce conflict with specialized H-scene plugins.
+
+### Settings UI input ownership
+
+`InputUiGate` gives both BepInEx Configuration Manager and the game's own `Config` scene priority over AutoKiss. Configuration Manager remains an optional reflection-only integration whose instance and `DisplayingWindow` property are cached. The game settings UI is detected cheaply through Unity `SceneManager` using the standard `Config` scene name. Entering either UI releases a plugin-owned kiss and suppresses new acquisition/resume; a `0.25 s` release grace bridges Configuration Manager → game Config and Config → H-scene transitions. This avoids recurring scene-wide object scans and prevents dedicated Aibu mouth startup from fighting either UI for `GameCursor`, cursor lock, or keyboard input.

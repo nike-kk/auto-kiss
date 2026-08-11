@@ -29,6 +29,8 @@ namespace AutoKiss
         private float _activeSeconds;
         private float _effectiveDistance;
         private string _distanceMetric = "optical";
+        private bool _automaticStartSuppressed;
+        private string _automaticStartSuppressionReason = "automatic kiss start temporarily deferred";
 
         internal ProximityKissController(PluginConfig config, ManualLogSource log, CompatibilityManager compatibility)
         {
@@ -37,6 +39,8 @@ namespace AutoKiss
             _bridge = new StandardKissBridge(config, log, compatibility);
             _runtimeEnabled = config.AutoKissEnabled.Value;
             config.AutoKissEnabled.SettingChanged += OnConfiguredRuntimeChanged;
+            config.AlwaysKiss.SettingChanged += OnAlwaysKissChanged;
+            config.UseAibuKissMode.SettingChanged += OnAibuKissModeChanged;
         }
 
         internal bool RuntimeEnabled
@@ -62,6 +66,15 @@ namespace AutoKiss
         internal object MainFemaleChaControl
         {
             get { return _bridge.MainFemaleChaControl; }
+        }
+
+        internal void SetAutomaticStartSuppressed(bool suppressed, string reason)
+        {
+            _automaticStartSuppressed = suppressed;
+            if (!String.IsNullOrEmpty(reason))
+            {
+                _automaticStartSuppressionReason = reason;
+            }
         }
 
         internal void ToggleRuntime()
@@ -181,6 +194,7 @@ namespace AutoKiss
                     _bridge.Refresh();
 
                     if (automaticBeforeRefresh && !_bridge.ActionActive &&
+                        !_automaticStartSuppressed &&
                         _bridge.ContextRevision != revisionBeforeRefresh &&
                         ((alwaysKiss && TryResumeAlwaysAfterContextChange()) ||
                          (!alwaysKiss && _config.ContinueAcrossPositionChanges.Value &&
@@ -202,6 +216,17 @@ namespace AutoKiss
                 ResetCandidate();
                 _state = "Cooldown";
                 _decision = "waiting for action cleanup";
+                return;
+            }
+
+            // Settings UI has input priority. In particular, starting the native Aibu mouth action
+            // can change GameCursor/camera input state, so defer all new automatic acquisition until
+            // input UI ownership is released. Active kisses normally pass through TickActive above; the session releases them on UI entry.
+            if (_automaticStartSuppressed)
+            {
+                ResetCandidate();
+                _state = alwaysKiss ? "AlwaysKiss / paused" : "Armed / paused";
+                _decision = _automaticStartSuppressionReason;
                 return;
             }
 
@@ -275,6 +300,7 @@ namespace AutoKiss
             KissRuntimeState state = new KissRuntimeState();
             state.RuntimeEnabled = _runtimeEnabled;
             state.AlwaysKiss = AlwaysKissRuntimeEnabled;
+            state.UseAibuKissMode = _config.UseAibuKissMode.Value;
             state.ActionActive = _bridge.ActionActive;
             state.BridgeReady = _bridge.IsReady;
             state.ActiveKissEngineProvider = _bridge.ActiveKissEngineProvider;
@@ -304,6 +330,8 @@ namespace AutoKiss
         public void Dispose()
         {
             _config.AutoKissEnabled.SettingChanged -= OnConfiguredRuntimeChanged;
+            _config.AlwaysKiss.SettingChanged -= OnAlwaysKissChanged;
+            _config.UseAibuKissMode.SettingChanged -= OnAibuKissModeChanged;
             StopActive("controller disposed", false);
             _bridge.Dispose();
         }
@@ -321,6 +349,35 @@ namespace AutoKiss
             {
                 _state = "Armed";
                 _decision = "auto kiss enabled";
+            }
+        }
+
+        private void OnAlwaysKissChanged(object sender, EventArgs eventArgs)
+        {
+            if (_config.AlwaysKiss.Value)
+            {
+                _alwaysKissRetrySeconds = 0f;
+                return;
+            }
+
+            if (_bridge.ActionActive)
+            {
+                ForceStop("AlwaysKiss disabled; releasing current kiss ownership");
+            }
+        }
+
+        private void OnAibuKissModeChanged(object sender, EventArgs eventArgs)
+        {
+            if (_config.UseAibuKissMode.Value || !_bridge.ActionActive)
+            {
+                return;
+            }
+
+            string mode = _bridge.ModeName ?? "";
+            if (mode.IndexOf("aibu", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                String.Equals(_bridge.ActiveKissEngineProvider, "AutoKiss", StringComparison.OrdinalIgnoreCase))
+            {
+                ForceStop("dedicated Aibu kiss mode disabled; releasing current Aibu kiss");
             }
         }
 
@@ -639,6 +696,13 @@ namespace AutoKiss
 
         private bool TryResumeAfterContextChange(DiagnosticSample sample)
         {
+            if (_automaticStartSuppressed)
+            {
+                _state = "Armed / paused";
+                _decision = _automaticStartSuppressionReason;
+                return false;
+            }
+
             string continuationReason;
             if (!IsPositionChangeContinuationCondition(sample, out continuationReason))
             {
@@ -727,6 +791,14 @@ namespace AutoKiss
         // ownership. Failure leaves the controller armed and records the bridge reason.
         private bool StartKiss(string trigger, bool alwaysKiss)
         {
+            if (_automaticStartSuppressed)
+            {
+                ResetCandidate();
+                _state = alwaysKiss ? "AlwaysKiss / paused" : "Armed / paused";
+                _decision = _automaticStartSuppressionReason;
+                return false;
+            }
+
             string startReason;
             if (_bridge.Start(true, out startReason))
             {

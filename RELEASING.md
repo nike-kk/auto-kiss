@@ -34,8 +34,8 @@ If the reference roots are not in the default local location, pass `-KKGameRoot`
 ## 3. Expected artifacts
 
 ```text
-dist/AutoKiss_v0.2.0_KK.zip
-dist/AutoKiss_v0.2.0_KKS.zip
+dist/AutoKiss_v0.3.0_KK.zip
+dist/AutoKiss_v0.3.0_KKS.zip
 dist/SHA256SUMS.txt
 ```
 

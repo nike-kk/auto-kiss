@@ -18,6 +18,7 @@ namespace AutoKiss
         private readonly FemaleResolver _femaleResolver;
         private readonly DesktopCameraResolver _cameraResolver;
         private readonly ProximityCalculator _proximityCalculator;
+        private readonly InputUiGate _inputUiGate;
         private readonly CompatibilityManager _compatibility;
         private readonly ProximityKissController _kissController;
         private readonly VisualEnhancementDriver _visualDriver;
@@ -41,6 +42,7 @@ namespace AutoKiss
         private string _lastCameraIdentity = "";
         private string _lastTargetIdentity = "";
         private bool _overlayVisible;
+        private bool _inputUiWasBlocking;
         private bool _disposed;
 
         internal AutoKissSession(PluginConfig config, ManualLogSource log)
@@ -51,6 +53,7 @@ namespace AutoKiss
             _femaleResolver = new FemaleResolver(log);
             _cameraResolver = new DesktopCameraResolver(log);
             _proximityCalculator = new ProximityCalculator();
+            _inputUiGate = new InputUiGate();
             _compatibility = new CompatibilityManager(config, log);
             _kissController = new ProximityKissController(config, log, _compatibility);
             _visualDriver = new VisualEnhancementDriver(config, log);
@@ -80,6 +83,20 @@ namespace AutoKiss
             }
 
             HandleHotkeys();
+
+            // Settings UIs own cursor/keyboard interaction. Entering either Configuration Manager
+            // or the game's own Config scene releases an AutoKiss-owned action, then suppresses new
+            // acquisition until the UI closes and a short transition grace has elapsed.
+            string inputUiReason;
+            bool inputUiBlocked = _inputUiGate.IsBlocked(deltaTime, out inputUiReason);
+            if (inputUiBlocked && !_inputUiWasBlocking && _kissController.ActionActive)
+            {
+                _kissController.ForceStop("settings UI took input priority: " + inputUiReason);
+            }
+            _inputUiWasBlocking = inputUiBlocked;
+            _kissController.SetAutomaticStartSuppressed(
+                inputUiBlocked,
+                inputUiBlocked ? inputUiReason + "; automatic kiss start deferred" : "");
 
             _sceneScanTimer -= deltaTime;
             _cameraScanTimer -= deltaTime;
@@ -262,6 +279,24 @@ namespace AutoKiss
                     _sceneScanTimer = 0f;
                     _cameraScanTimer = 0f;
                 }
+            }
+
+            if (_config.ToggleAlwaysKissKey.Value.IsDown())
+            {
+                _config.AlwaysKiss.Value = !_config.AlwaysKiss.Value;
+                _log.LogInfo("AutoKiss AlwaysKiss: " + (_config.AlwaysKiss.Value ? "ON" : "OFF"));
+                if (_config.AlwaysKiss.Value)
+                {
+                    _sceneScanTimer = 0f;
+                    _cameraScanTimer = 0f;
+                }
+            }
+
+            if (_config.ToggleAibuKissModeKey.Value.IsDown())
+            {
+                _config.UseAibuKissMode.Value = !_config.UseAibuKissMode.Value;
+                _log.LogInfo("AutoKiss dedicated Aibu kiss mode: " +
+                    (_config.UseAibuKissMode.Value ? "ON" : "OFF"));
             }
 
             if (_config.DebugMode.Value && _config.CycleTargetKey.Value.IsDown())

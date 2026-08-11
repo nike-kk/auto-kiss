@@ -11,6 +11,7 @@ namespace AutoKiss
 
         internal bool RuntimeEnabled;
         internal bool AlwaysKiss;
+        internal bool UseAibuKissMode;
         internal bool ActionActive;
         internal bool BridgeReady;
         internal string ActiveKissEngineProvider = "AutoKiss";
