@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="15.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <Import Project="$(MSBuildToolsPath)\Microsoft.Common.props" Condition="Exists('$(MSBuildToolsPath)\Microsoft.Common.props')" />
 
@@ -16,8 +16,8 @@
     <LangVersion>7.3</LangVersion>
     <GameDataDir Condition=" '$(GameDataDir)' == '' and '$(GameTarget)' == 'KK' ">Koikatu_Data</GameDataDir>
     <GameDataDir Condition=" '$(GameDataDir)' == '' and '$(GameTarget)' == 'KKS' ">KoikatsuSunshine_Data</GameDataDir>
-    <AssemblyName Condition=" '$(GameTarget)' == 'KK' ">KK_AutoKiss</AssemblyName>
-    <AssemblyName Condition=" '$(GameTarget)' == 'KKS' ">KKS_AutoKiss</AssemblyName>
+    <AssemblyName Condition=" '$(GameTarget)' == 'KK' ">KK_AutoKissFlow</AssemblyName>
+    <AssemblyName Condition=" '$(GameTarget)' == 'KKS' ">KKS_AutoKissFlow</AssemblyName>
     <DefineConstants>TRACE;$(GameTarget)</DefineConstants>
   </PropertyGroup>
 
@@ -30,7 +30,8 @@
   </PropertyGroup>
 
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
-    <DebugType>pdbonly</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <DebugType>none</DebugType>
     <Optimize>true</Optimize>
     <OutputPath>bin\$(GameTarget)\Release\</OutputPath>
     <WarningLevel>4</WarningLevel>
@@ -95,7 +96,13 @@
     <Compile Include="Runtime\DesktopCameraResolver.cs" />
     <Compile Include="Runtime\RuntimeUtil.cs" />
     <Compile Include="Runtime\InputUiGate.cs" />
-    <Compile Include="Runtime\HSceneFlowPatchGate.cs" />
+    <Compile Include="Runtime\PreHSettingsPanel.cs" />
+    <Compile Include="Runtime\HPointCategoryCatalog.cs" />
+    <Compile Include="Runtime\HPositionCatalog.cs" />
+    <Compile Include="Runtime\HSceneLocationBridge.cs" />
+    <Compile Include="Runtime\HScenePointPatchGate.cs" />
+    <Compile Include="Runtime\HSceneAppearanceBridge.cs" />
+    <Compile Include="Runtime\HSceneFlowOverlay.cs" />
     <Compile Include="Runtime\SonyuPositionCatalog.cs" />
     <Compile Include="Runtime\HSceneTransitionBridge.cs" />
     <Compile Include="Runtime\HSceneFlowController.cs" />
@@ -124,7 +131,7 @@
   <Target Name="CheckGameRoot" BeforeTargets="ResolveAssemblyReferences">
     <Error Condition=" '$(GameRoot)' == '' " Text="GameRoot is required as a reference root." />
     <Error Condition=" !Exists('$(GameRoot)\BepInEx\core\BepInEx.dll') " Text="BepInEx.dll was not found below GameRoot. Check the reference root." />
-    <Error Condition=" !Exists('$(GameRoot)\BepInEx\core\0Harmony.dll') " Text="0Harmony.dll was not found below GameRoot/BepInEx/core. AutoKiss requires the Harmony library bundled with BepInEx." />
+    <Error Condition=" !Exists('$(GameRoot)\BepInEx\core\0Harmony.dll') " Text="0Harmony.dll was not found below GameRoot/BepInEx/core. AutoKiss Flow requires the Harmony library bundled with BepInEx." />
     <Error Condition=" '$(GameTarget)' == 'KK' and !Exists('$(GameRoot)\$(GameDataDir)\Managed\UnityEngine.dll') " Text="KK UnityEngine.dll was not found below GameRoot/GameDataDir." />
     <Error Condition=" '$(GameTarget)' == 'KKS' and !Exists('$(GameRoot)\$(GameDataDir)\Managed\UnityEngine.CoreModule.dll') " Text="KKS UnityEngine.CoreModule.dll was not found below GameRoot/GameDataDir." />
     <Error Condition=" '$(GameTarget)' == 'KKS' and !Exists('$(GameRoot)\$(GameDataDir)\Managed\UnityEngine.AnimationModule.dll') " Text="KKS UnityEngine.AnimationModule.dll was not found below GameRoot/GameDataDir. Animator requires this module." />

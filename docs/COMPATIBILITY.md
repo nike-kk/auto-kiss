@@ -1,6 +1,6 @@
-# Optional Plugin Compatibility
+﻿# Optional Plugin Compatibility
 
-AutoKiss uses runtime reflection for optional integrations. SensibleH and CyuNoVR are not compile-time dependencies.
+AutoKiss Flow uses runtime reflection for optional integrations. SensibleH and CyuNoVR are not compile-time dependencies.
 
 ## SensibleH
 

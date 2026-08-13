@@ -1,4 +1,4 @@
-# Builds one AutoKiss target and creates its install-ready release archive.
+﻿# Builds one AutoKiss Flow target and creates its install-ready release archive.
 # If -GameRoot is omitted, the script uses the local .dependencies reference directory.
 
 [CmdletBinding()]
@@ -40,6 +40,34 @@ function Resolve-MSBuild([string]$ExplicitPath) {
     }
 
     throw 'MSBuild.exe was not found. Install Visual Studio or Visual Studio Build Tools with MSBuild and the required .NET Framework targeting pack.'
+}
+
+# Release binaries must not retain local build/reference paths (for example through PDB metadata).
+function Assert-NoLocalPathsInReleaseBinary([string]$Path, [string[]]$LocalPaths) {
+    if (-not (Test-Path $Path)) {
+        throw "Release privacy check could not find binary: $Path"
+    }
+
+    $bytes = [System.IO.File]::ReadAllBytes($Path)
+    $ascii = [System.Text.Encoding]::UTF8.GetString($bytes)
+    $unicode = [System.Text.Encoding]::Unicode.GetString($bytes)
+    $needles = @()
+
+    foreach ($localPath in $LocalPaths) {
+        if ([String]::IsNullOrWhiteSpace($localPath)) {
+            continue
+        }
+        $resolved = $localPath.TrimEnd('\', '/')
+        $needles += $resolved
+        $needles += $resolved.Replace('\', '/')
+    }
+
+    foreach ($needle in ($needles | Select-Object -Unique)) {
+        if ($ascii.IndexOf($needle, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+            $unicode.IndexOf($needle, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            throw "Release privacy check failed: $Path contains a local absolute path rooted at $needle"
+        }
+    }
 }
 
 # KK has multiple common data-directory names. KKS uses one known directory name.
@@ -111,7 +139,7 @@ if ($missingUnityModules.Count -gt 0) {
     throw "Required $Target Unity reference(s) were not found in $managedDir`: $($missingUnityModules -join ', ')"
 }
 
-$dllName = if ($Target -eq 'KK') { 'KK_AutoKiss.dll' } else { 'KKS_AutoKiss.dll' }
+$dllName = if ($Target -eq 'KK') { 'KK_AutoKissFlow.dll' } else { 'KKS_AutoKissFlow.dll' }
 
 # Compile the shared source tree with the target-specific framework and constants.
 & $msbuildExe $project `
@@ -131,12 +159,16 @@ if (-not (Test-Path $builtDll)) {
     throw "Build output was not found: $builtDll"
 }
 
+if ($Configuration -eq 'Release') {
+    Assert-NoLocalPathsInReleaseBinary $builtDll @($root, $GameRoot, $env:USERPROFILE)
+}
+
 # Stage only the plugin and user-facing documentation in the release archive.
 $targetDistRoot = Join-Path $root "dist\$Target"
 if (Test-Path $targetDistRoot) {
     Remove-Item -Recurse -Force $targetDistRoot
 }
-$packageRoot = Join-Path $targetDistRoot 'BepInEx\plugins\AutoKiss'
+$packageRoot = Join-Path $targetDistRoot 'BepInEx\plugins\AutoKissFlow'
 New-Item -ItemType Directory -Force -Path $packageRoot | Out-Null
 Copy-Item -Force $builtDll (Join-Path $packageRoot $dllName)
 Copy-Item -Force (Join-Path $root 'README.md') (Join-Path $packageRoot 'README.md')
@@ -144,7 +176,7 @@ Copy-Item -Force (Join-Path $root 'README.ja.md') (Join-Path $packageRoot 'READM
 Copy-Item -Force (Join-Path $root 'README.zh-CN.md') (Join-Path $packageRoot 'README.zh-CN.md')
 Copy-Item -Force (Join-Path $root 'LICENSE') (Join-Path $packageRoot 'LICENSE')
 
-$zipPath = Join-Path $root "dist\AutoKiss_v0.4.0_$Target.zip"
+$zipPath = Join-Path $root "dist\AutoKissFlow_v0.5.0_$Target.zip"
 if (Test-Path $zipPath) {
     Remove-Item -Force $zipPath
 }

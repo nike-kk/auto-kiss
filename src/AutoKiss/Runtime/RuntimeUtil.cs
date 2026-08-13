@@ -36,7 +36,9 @@ namespace AutoKiss
         }
 
         private static MethodInfo getActiveSceneMethod;
+        private static MethodInfo getSceneByNameMethod;
         private static PropertyInfo activeSceneNameProperty;
+        private static PropertyInfo sceneIsLoadedProperty;
         private static PropertyInfo fallbackLoadedLevelNameProperty;
         private static bool sceneReflectionInitialized;
 
@@ -86,6 +88,47 @@ namespace AutoKiss
             return "";
         }
 
+        internal static bool IsSceneLoaded(string sceneName)
+        {
+            if (String.IsNullOrEmpty(sceneName))
+            {
+                return false;
+            }
+
+            try
+            {
+                EnsureSceneReflection();
+                if (getSceneByNameMethod != null)
+                {
+                    object scene = getSceneByNameMethod.Invoke(null, new object[] { sceneName });
+                    if (scene != null)
+                    {
+                        if (sceneIsLoadedProperty == null)
+                        {
+                            sceneIsLoadedProperty = scene.GetType().GetProperty(
+                                "isLoaded",
+                                BindingFlags.Instance | BindingFlags.Public);
+                        }
+
+                        if (sceneIsLoadedProperty != null)
+                        {
+                            object loaded = sceneIsLoadedProperty.GetValue(scene, null);
+                            if (loaded is bool)
+                            {
+                                return (bool)loaded;
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Loaded-scene checks are UI availability hints only.
+            }
+
+            return String.Equals(GetActiveSceneName(), sceneName, StringComparison.OrdinalIgnoreCase);
+        }
+
         private static void EnsureSceneReflection()
         {
             if (sceneReflectionInitialized)
@@ -112,7 +155,13 @@ namespace AutoKiss
                     null,
                     Type.EmptyTypes,
                     null);
-                if (getActiveSceneMethod != null)
+                getSceneByNameMethod = sceneManagerType.GetMethod(
+                    "GetSceneByName",
+                    BindingFlags.Static | BindingFlags.Public,
+                    null,
+                    new Type[] { typeof(string) },
+                    null);
+                if (getActiveSceneMethod != null || getSceneByNameMethod != null)
                 {
                     break;
                 }

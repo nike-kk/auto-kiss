@@ -1,10 +1,10 @@
-# AutoKiss
+# AutoKiss Flow
 
-AutoKiss is a BepInEx 5 plugin for **Koikatsu (KK)** and **Koikatsu Sunshine (KKS)**. In non-VR H scenes, it can start the game's kiss action from camera-to-mouth proximity or keep automatic kiss ownership active independently of camera position with the optional `AlwaysKiss` mode.
+AutoKiss Flow is a BepInEx 5 plugin for **Koikatsu (KK)** and **Koikatsu Sunshine (KKS)**. In non-VR H scenes, it can start the game's kiss action from camera-to-mouth proximity or keep automatic kiss ownership active independently of camera position with the optional `AlwaysKiss` mode.
 
-The plugin owns proximity detection, mode filtering, finish-action policy, and its runtime state machine. The game-side kiss action can use AutoKiss's built-in engine or SensibleH as an optional fallback/provider.
+Automatic kissing remains the core feature; AutoKiss Flow also owns proximity detection, mode filtering, finish-action policy, and its runtime state machine. The game-side kiss action can use AutoKiss's built-in engine or SensibleH as an optional fallback/provider.
 
-> **Version:** `0.4.0`
+> **Version:** `0.5.0`
 
 Japanese: [README.ja.md](README.ja.md)  
 Simplified Chinese: [README.zh-CN.md](README.zh-CN.md)
@@ -13,8 +13,8 @@ Simplified Chinese: [README.zh-CN.md](README.zh-CN.md)
 
 | Game | Plugin DLL | Release archive |
 | --- | --- | --- |
-| Koikatsu | `KK_AutoKiss.dll` | `AutoKiss_v0.4.0_KK.zip` |
-| Koikatsu Sunshine | `KKS_AutoKiss.dll` | `AutoKiss_v0.4.0_KKS.zip` |
+| Koikatsu | `KK_AutoKissFlow.dll` | `AutoKissFlow_v0.5.0_KK.zip` |
+| Koikatsu Sunshine | `KKS_AutoKissFlow.dll` | `AutoKissFlow_v0.5.0_KKS.zip` |
 
 KK and KKS use separate builds. Install only the DLL for the target game.
 
@@ -27,9 +27,12 @@ KK and KKS use separate builds. Install only the DLL for the target game.
 - Includes optional world-space distance in proximity decisions.
 - Supports independent enable/disable settings for Aibu, Houshi, and Sonyu.
 - Uses the game's dedicated Aibu kiss camera and held mouth action when `UseAibuKissMode = true`, or the generic AutoKiss trigger path when it is disabled.
-- Starts eligible normal one-to-one H scenes in Sonyu when `StartHSceneInSonyu` is enabled.
-- Transitions eligible H scenes that start in Aibu to Sonyu after a configurable delay when `AutoTransitionAibuToSonyu` is enabled.
-- Discovers selectable Sonyu positions from the installed game catalog and applies the chosen position, with `Missionary / normal position`, `First Available`, and fallback behavior.
+- Selects a preferred initial H point with two dropdowns matching the game's HPointMove flow: a semantic location type such as Laying/Standing and a two-digit point number `00`-`29`. The number is interpreted as the zero-based point ordinal within the selected type, following the game's native H-point list order.
+- Shows an optional compact AutoKiss Flow panel on the Free H character/map selection screen and keeps it available during non-VR H scenes through a hover-only top-right icon; the panel also edits the three normal runtime shortcuts.
+- Selects an initial Aibu, Houshi, or Sonyu position from the installed game catalog and first moves to the nearest compatible H point when the current point cannot run it; KKS retains its native `MovePointByChangeAnim` path as an additional fallback.
+- Overrides the primary female character's initial clothing state with `Game Default`, `Dressed`, `Half 1`, `Half 2`, `Undressed`, or per-slot `Custom` values without modifying the character card.
+- Transitions eligible H scenes whose final initial mode is Aibu to Sonyu after a configurable delay, and shows the countdown on screen by default.
+- Discovers selectable Sonyu positions for the delayed transition from the installed game catalog, with `Missionary / normal position`, `First Available`, and fallback behavior.
 - Provides four policies for finish actions during AutoKiss.
 - Continues or immediately resumes AutoKiss after position changes when the new position still satisfies the start conditions.
 - Restores an interrupted Aibu item after a plugin-owned kiss when configured.
@@ -37,7 +40,7 @@ KK and KKS use separate builds. Install only the DLL for the target game.
 - Controls neck target, eye target, blinking, and eye openness when AutoKiss owns gaze.
 - Includes optional debug logging and an on-screen diagnostics overlay.
 
-AutoKiss does not implement tongue animation, forced French kiss, mouth blend-shape animation, or saliva effects.
+AutoKiss Flow does not implement tongue animation, forced French kiss, mouth blend-shape animation, or saliva effects.
 
 ## Requirements
 
@@ -63,12 +66,14 @@ Prepare the build-time reference assemblies described in [docs/BUILDING.md](docs
 3. Confirm that the DLL is installed at one of the following paths:
 
 ```text
-BepInEx/plugins/AutoKiss/KK_AutoKiss.dll
+BepInEx/plugins/AutoKissFlow/KK_AutoKissFlow.dll
 ```
 
 ```text
-BepInEx/plugins/AutoKiss/KKS_AutoKiss.dll
+BepInEx/plugins/AutoKissFlow/KKS_AutoKissFlow.dll
 ```
+
+> **Upgrading from the old `AutoKiss` DLL name:** remove `KK_AutoKiss.dll` / `KKS_AutoKiss.dll` before installing AutoKiss Flow so BepInEx does not load two copies of the same plugin GUID.
 
 The configuration file is created on first launch:
 
@@ -84,9 +89,18 @@ KKS: BepInEx/config/com.autokiss.kks.cfg
 - AlwaysKiss: disabled
 - Aibu: disabled
 - Use Aibu kiss mode: enabled
-- Start H scene in Sonyu: disabled
+- Override initial H location: disabled
+- Initial H location type: `Standing`
+- Initial H location number: `00`
+- Free H pre-start settings panel: enabled
+- Override initial H position: disabled
+- Initial H position: `Game Default`
+- Override initial female clothing: disabled
+- Initial female clothing preset: `Dressed`
 - Auto-transition initial Aibu to Sonyu: disabled
 - Aibu-to-Sonyu delay: `10 s`
+- Aibu-to-Sonyu countdown: enabled
+- Countdown style: `ProgressBarAndSeconds`
 - Sonyu target position: `Missionary / normal position (Auto)`
 - Houshi: disabled
 - Sonyu: enabled
@@ -96,7 +110,8 @@ KKS: BepInEx/config/com.autokiss.kks.cfg
 - Kiss engine provider: `Auto`
 - Gaze provider: `Auto`
 - Debug mode: disabled
-- Diagnostics overlay: disabled
+- Diagnostics overlay: enabled when Debug mode is enabled
+- Diagnostic log samples: enabled when Debug mode is enabled
 - AlwaysKiss shortcut: `K`
 - Other keyboard shortcuts: `Not Set`
 
@@ -110,7 +125,7 @@ Settings are grouped in functional order:
 
 1. General
 2. Modes
-3. H scene flow (`03 - H scene flow`)
+3. H scene flow
 4. Finish actions
 5. Distance
 6. Detection
@@ -120,7 +135,7 @@ Settings are grouped in functional order:
 10. Shortcuts
 11. Debug
 
-Debug-only settings are hidden unless `DebugMode` is enabled. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for the complete reference.
+Debug-only settings are hidden unless `DebugMode` is enabled. Debug-only shortcuts are grouped under **11 - Debug**, not **10 - Shortcuts**. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for the complete reference.
 
 ## Repositories
 
@@ -157,8 +172,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\build-all.ps1"
 Output:
 
 ```text
-dist/AutoKiss_v0.4.0_KK.zip
-dist/AutoKiss_v0.4.0_KKS.zip
+dist/AutoKissFlow_v0.5.0_KK.zip
+dist/AutoKissFlow_v0.5.0_KKS.zip
 dist/SHA256SUMS.txt
 ```
 
@@ -166,12 +181,12 @@ See [docs/BUILDING.md](docs/BUILDING.md) for reference layout and command option
 
 ## Optional plugin compatibility
 
-AutoKiss detects optional integrations at runtime; they are not compile-time dependencies.
+AutoKiss Flow detects optional integrations at runtime; they are not compile-time dependencies.
 
 - **SensibleH** can act as an optional kiss-engine fallback and can own gaze control.
 - SensibleH in `Disable`, or `VrOnly` during a non-VR scene, is treated as non-operational.
 - **CyuNoVR** is inspected only for diagnostics and external-plugin conflict information.
-- AutoKiss does not change another plugin's configuration automatically.
+- AutoKiss Flow does not change another plugin's configuration automatically.
 
 See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
@@ -186,4 +201,4 @@ See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
 ## License
 
-AutoKiss source code is released under the [MIT License](LICENSE).
+AutoKiss Flow source code is released under the [MIT License](LICENSE).

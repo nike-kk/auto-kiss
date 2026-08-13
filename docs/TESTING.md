@@ -1,177 +1,156 @@
-﻿# Test Checklist
+# Test Checklist
 
-Run the relevant checklist before publishing a release archive.
+Run the relevant checks before publishing a release archive. Tests that depend on game internals should be exercised on both KK and KKS where practical.
 
-## Build validation
+## 1. Build and package validation
 
-- Build KK and confirm `KK_AutoKiss.dll` is produced.
-- Build KKS and confirm `KKS_AutoKiss.dll` is produced.
-- Confirm that each release archive contains only its matching DLL and public user-facing files.
-- Confirm that repository files do not contain developer-specific absolute paths.
+- Build KK and confirm `KK_AutoKissFlow.dll` is produced.
+- Build KKS and confirm `KKS_AutoKissFlow.dll` is produced.
+- Confirm each release archive contains only the matching DLL and public user-facing files.
+- Confirm the release build/package guard reports no developer-specific absolute paths in the DLL.
+- Confirm the expected config filename is created for each target.
 
-## Basic loading
+## 2. Loading and defaults
 
-- Launch the target game with only the matching AutoKiss DLL.
-- Confirm `AutoKiss v0.4.0 loaded` in `BepInEx/LogOutput.log`.
-- Confirm the expected configuration filename.
-- Confirm that `Enabled = false` releases plugin-owned kiss and gaze state.
+- Launch the target game with the matching AutoKiss Flow DLL and confirm `AutoKiss Flow v0.5.0 loaded` appears in `BepInEx/LogOutput.log`.
+- Confirm `Enabled = false` releases plugin-owned kiss and gaze state.
+- Confirm the default mode switches are Aibu OFF, Houshi OFF, Sonyu ON.
+- Confirm `ToggleAlwaysKissKey` defaults to `K`; the other normal shortcuts default to `Not Set`.
+- Confirm Debug Mode and the diagnostic overlay are initially disabled and debug-only entries are hidden.
 
-## Mode behavior
+## 3. Proximity mode
 
-- Aibu disabled by default.
-- Houshi disabled by default.
-- Sonyu enabled by default.
-- Verify each mode after toggling its setting.
+### Distance and continuation
 
-## H-scene flow automation
+- With `AlwaysKiss = false`, enter the start envelope and confirm a kiss begins only after the configured entry hold.
+- Move beyond `EndDistance` and confirm the kiss ends after the configured exit grace.
+- Test with a camera mod that changes FOV and verify optical-distance behavior remains stable.
+- Enable `UseWorldDistance` and verify entry/continuation use the intended metric.
+- Change H positions while still satisfying the start conditions and confirm AutoKiss continues or immediately resumes without requiring a separate leave-and-re-enter cycle.
+- Change position while outside the start envelope and confirm AutoKiss does not force continuation.
 
-Test on both KK and KKS where possible.
+### Camera stability
 
-- Leave both flow options disabled and confirm the game's original H-scene start mode/position is unchanged.
-- Open Configuration Manager and confirm `SonyuTargetPosition` offers `Missionary / 正常位 (Auto)`, `First Available`, and the Sonyu positions discovered from the installed game, with concrete entries carrying `[ID n]` labels. On a fresh KKS install the asset catalog may not be ready before the first H scene; enter one H scene, confirm the list is discovered, restart KKS, and confirm the cached names are available immediately and the saved concrete ID is no longer shown as Unknown. During an H scene, confirm `[+]` / `[-]` markers reflect current H-point availability.
-- Enable `StartHSceneInSonyu` with `SonyuTargetPosition = Missionary / 正常位 (Auto)`; enter an eligible normal one-to-one H scene and confirm the selected live missionary candidate is used without relying on KK's numeric ID mapping.
-- Select at least one different discovered Sonyu ID and confirm both start-in-Sonyu and delayed Aibu-to-Sonyu target that position when it is usable in the current context.
-- Select `First Available` and confirm the first currently usable Sonyu entry is chosen.
-- Repeat with a selected ID that is unavailable in the current context and confirm `SonyuPositionFallback = FirstAvailableSonyu` selects another usable Sonyu position instead of breaking H initialization.
-- Set `SonyuPositionFallback = DoNotTransition` with an unavailable selected ID and confirm the original game-selected mode remains usable.
-- Enable `AutoTransitionAibuToSonyu`, disable `StartHSceneInSonyu`, start an eligible H scene in Aibu, and confirm it changes to Sonyu once after approximately `AibuToSonyuDelaySeconds` (default `10 s`).
-- Leave Aibu manually before the delay expires and confirm the one-shot transition is cancelled for that H scene, including after returning to Aibu.
-- Open Configuration Manager or the game's Config scene while the Aibu timer is running; confirm the timer pauses and the transition does not occur behind the settings UI.
-- Enable Aibu, `UseAibuKissMode`, `AlwaysKiss`, and `AutoTransitionAibuToSonyu`; start in Aibu and confirm AutoKiss releases the dedicated Aibu kiss/input state before the Sonyu transition, then can reacquire a Sonyu kiss after the transition settles.
-- Confirm multi-female/3P, masturbation, lesbian, peeping, and other contexts without a normal one-to-one Sonyu candidate are not forcibly rewritten into ordinary Sonyu.
-- Set `AutoKissEnabled = false` while leaving one H-scene flow feature enabled and confirm the flow feature still works without periodic camera/female-target discovery.
+- Confirm the selected camera belongs to the gameplay/H-scene hierarchy rather than a `Canvas`/UI hierarchy.
+- Move the female mouth off-screen while the selected gameplay camera remains valid; confirm AutoKiss does not switch to an unrelated live camera merely because the mouth is no longer visible.
+- Return the camera to the mouth and confirm normal re-arming works without restarting the H scene.
+- If a camera mod genuinely activates a stronger gameplay `MainCamera`, confirm AutoKiss can switch to it.
 
-## Distance behavior
-
-- Start near `StartDistance` using optical distance.
-- End outside `EndDistance` after the configured grace.
-- Test with a camera mod that changes FOV.
-- Enable `UseWorldDistance` and verify the trigger metric.
-- Verify behavior with the mouth slightly outside the viewport during an active kiss.
-
-## Camera selection stability
-
-- Enter an H scene and confirm the selected camera belongs to the gameplay/H-scene hierarchy rather than `Canvas/Camera` or another UI hierarchy.
-- Start AutoKiss, move the gameplay camera far enough that the female mouth leaves the viewport, and wait longer than the camera rescan interval.
-- Confirm the selected camera remains the same gameplay camera while it is still active.
-- Return the camera to the mouth and confirm proximity can re-arm and start again without restarting the H scene.
-- Confirm the candidate list in diagnostics shows full transform paths.
-- If a camera mod genuinely activates a different gameplay `MainCamera`, confirm AutoKiss can switch to it.
-
-## Mouth anchor resolution
+### Mouth anchor and multi-partner targeting
 
 - Confirm a normal character resolves `cf_J_MouthCavity` or `cf_J_MouthBase` when available.
-- Test a character or head mod whose `o_tang` transform is visibly displaced from the lips.
-- Confirm the diagnostics overlay does not report `o_tang` or `cf_J_Tang_*` as the mouth source.
-- Confirm proximity still starts when the visible mouth satisfies the normal viewport, angle, and distance conditions.
-- Confirm moving a tongue transform near the camera cannot by itself satisfy proximity conditions.
-- If the overlay reports `head-relative fallback`, verify the fallback tracks the animated head and does not produce obvious off-screen triggers.
+- Test a character/head mod with a displaced tongue and confirm `o_tang` / `cf_J_Tang_*` are not used as proximity anchors.
+- If the diagnostic source is `head-relative fallback`, confirm the fallback tracks the animated head without obvious false triggers.
+- In a two-female scene, move clearly closer to each mouth in turn and confirm the proximity target follows the closer valid target.
+- Keep both mouths at nearly equal apparent distance and confirm target selection does not rapidly oscillate.
+- Confirm switching targets releases any current AutoKiss-owned kiss before re-arming.
 
-## Multi-partner scenes
+## 4. AlwaysKiss and finish behavior
 
-- Enter a H scene with two female characters.
-- Move the camera close to the first woman's mouth and confirm she becomes the selected proximity target.
-- Move away from the first woman and clearly closer to the second woman's mouth.
-- Confirm the selected target switches to the second woman without requiring the debug cycle shortcut.
-- Keep both mouths at nearly the same apparent distance and confirm the selection does not rapidly oscillate.
-- Repeat with `UseWorldDistance` both disabled and enabled.
-- Confirm that a target switch releases any AutoKiss-owned active kiss before re-arming against the new mouth.
+- Set `AlwaysKiss = true` with `AutoKissEnabled = true` and confirm enabled modes can start without camera proximity.
+- Move the camera far away, behind the character, outside the viewport, and through large FOV changes; confirm the owned kiss remains active.
+- Change positions/animations and confirm the kiss remains active or is reacquired as soon as the replaced H action context is safe.
+- Disable a per-mode switch and confirm AlwaysKiss does not operate in that mode.
+- In a multi-female scene, confirm AlwaysKiss remains associated with the H scene's primary `hand` / `lstFemale[0]` partner rather than camera-driven target switching.
+- Set `AutoKissEnabled = false` while `AlwaysKiss = true` and confirm the automatic kiss stops.
+- Press the default `K` shortcut during an AlwaysKiss-owned action and confirm it turns AlwaysKiss OFF and releases the current plugin-owned kiss; press it again and confirm AlwaysKiss turns ON.
 
-## AlwaysKiss
+Exercise all `FinishDuringAutoKiss` policies:
 
-- Set `AlwaysKiss = true` while leaving `AutoKissEnabled = true`.
-- In each enabled mode (Aibu, Houshi, Sonyu), confirm a kiss starts without moving the camera toward the female mouth.
-- Move the camera far away, behind the character, outside the viewport, and through large FOV changes; confirm the kiss remains active.
-- Change positions/animations and confirm the kiss remains active or is immediately reacquired after the game replaces the H action context, without requiring the proximity start envelope.
-- Disable one of the per-mode settings and confirm AlwaysKiss does not start or maintain a kiss in that mode.
-- In a multi-female scene, confirm the game-side kiss remains associated with the H scene's primary `hand` / `lstFemale[0]` female and does not switch merely because the camera moves closer to another woman.
-- Set `AutoKissEnabled = false` while `AlwaysKiss = true` and confirm the automatic kiss stops; `AlwaysKiss` is not an independent master switch.
-- Set `AlwaysKiss = false` again and confirm normal proximity entry/exit behavior returns.
-- Exercise all four `FinishDuringAutoKiss` policies. For `AllowFinishAndStopKiss`, confirm AutoKiss reacquires the kiss after the finish sequence becomes safe again.
-- Press the default `K` shortcut during an AlwaysKiss-owned action and confirm `AlwaysKiss` turns OFF and the current plugin-owned kiss is released immediately. Press it again and confirm `AlwaysKiss` turns ON.
-- Assign `ToggleAibuKissModeKey`, toggle it during Aibu, and confirm disabling the dedicated Aibu mode releases an active dedicated Aibu kiss before the setting changes to the generic path.
+- `AllowFinishAndStopKiss`: finish proceeds, AutoKiss stops, and can reacquire after the finish sequence becomes safe.
+- `SuppressFinishAndKeepKiss`: finish is blocked while AutoKiss remains owned.
+- `AllowFinishAndKeepKiss`: finish proceeds without unnecessarily releasing AutoKiss ownership.
+- `RandomPerFinish`: one policy is selected per finish sequence rather than fluctuating during the same sequence.
 
-## Finish policies
+Verify representative OLoop, sameW/sameS, inside/outside, and return-to-normal-animation paths.
 
-Test all four policies:
+## 5. H-scene flow automation
 
-- allow finish and stop kiss;
-- suppress finish and keep kiss;
-- allow finish and keep kiss;
-- random per finish.
+### Initial location and position
 
-Verify OLoop, sameW/sameS, inside/outside, and return to a normal animation.
+- With `OverrideInitialHLocation`, `OverrideInitialHPosition`, and `AutoTransitionAibuToSonyu` OFF, confirm the game's original starting location/mode/position is unchanged.
+- Enable only `OverrideInitialHLocation`; verify separate location-type and `00`-`29` number selectors.
+- In a category with multiple H points, confirm `00` selects the first native point in that semantic category, `01` the second, and so on.
+- Select an out-of-range number and confirm the plugin leaves the current/game-default location unchanged rather than inventing a point.
+- Select a category unavailable on the current map and confirm the plugin falls back cleanly after transient startup retries.
+- Confirm special/multi-partner contexts are not rewritten by the normal one-to-one initial-location path.
 
-## Position changes
+- On a fresh install with no cached H-position catalog, confirm Configuration Manager and the in-game panel explain that one H scene must be entered before positions can be discovered and cached.
+- After entering H once, restart the game and confirm cached position names remain available.
+- During H, confirm `[+]` / `[-]` markers reflect current-H-point availability.
+- Select available Aibu, Houshi, and Sonyu positions in turn and confirm each exact requested animation becomes the initial position.
+- Select a position unavailable at the current H point but available elsewhere and confirm AutoKiss Flow moves to a compatible H point before requesting the exact animation. On KKS, also verify the native `MovePointByChangeAnim` fallback can be used when explicit preparation cannot complete.
+- Enable incompatible location and position preferences together and confirm **position wins** while location is treated as a preference.
+- When no compatible point exists, verify `InitialHPositionFallback` is applied only after the requested position cannot be used.
 
-- Begin AutoKiss.
-- Change position while still inside the start envelope.
-- Confirm that AutoKiss continues or immediately resumes.
-- Change position outside the start envelope and confirm that AutoKiss does not force continuation.
+### Initial clothing
 
-## Dedicated Aibu kiss mode
+- With `OverrideInitialFemaleClothes = false`, confirm incoming game clothing state is preserved.
+- Verify `Dressed`, `Half 1`, `Half 2`, and `Undressed` request states 0/1/2/3 across the nine standard slots.
+- With `Custom`, change individual `CustomInitialFemale...State` entries and confirm `GameDefault` slots remain untouched.
+- Test clothing that lacks an intermediate state and confirm the requested state is normalized to the next supported state or the highest supported state when necessary.
+- Confirm the normal one-to-one clothing override is skipped in special/multi-partner contexts.
 
-Test this on both KK and KKS.
+### Aibu → Sonyu transition
 
-- Enable Aibu explicitly. With the default `UseAibuKissMode = true`, start an Aibu kiss without holding the physical left mouse button and confirm the dedicated Aibu kiss remains active.
-- Confirm the start uses the normal game Aibu kiss camera and does not cycle repeatedly between kiss start and immediate cleanup.
-- Set `UseAibuKissMode = false`, start another Aibu kiss, and confirm AutoKiss uses the generic trigger path rather than entering the dedicated Aibu kiss camera/held-mouth mode.
-- While the dedicated Aibu kiss mode is active, confirm the game uses its normal Aibu kiss camera and does not immediately restore the pre-kiss camera merely because the mouse button is up.
-- Move out of the proximity exit envelope with `AlwaysKiss = false` and confirm AutoKiss releases the continuation gate and the game exits the kiss normally.
-- With `AlwaysKiss = true`, confirm the Aibu kiss remains active regardless of camera position when `UseAibuKissMode = true`.
-- With `AlwaysKiss = true` and `UseAibuKissMode = false`, confirm the dedicated Aibu input/camera path is not used; the two settings remain independent.
+- Enable `AutoTransitionAibuToSonyu`, finish initial flow in Aibu, and confirm the countdown uses `AibuToSonyuDelaySeconds` and transitions once.
+- Verify all countdown styles and confirm disabling `ShowAibuToSonyuCountdown` hides only the overlay, not the transition.
+- Open Configuration Manager or the game's Config scene during the countdown and confirm the timer/overlay pause together and resume after UI priority ends.
+- Leave Aibu manually before the delay expires and confirm the one-shot transition is cancelled for that H scene.
+- Start in Houshi or Sonyu and confirm no Aibu timer is armed.
+- Select a Sonyu target unavailable at the current H point but available elsewhere and confirm compatible-point preparation occurs before the exact transition; verify fallback behavior only when the preferred target cannot be used.
+- With Aibu dedicated kiss mode and AlwaysKiss active, confirm AutoKiss releases the Aibu kiss/input state before transition and can reacquire after Sonyu settles.
+- Set `AutoKissEnabled = false` while leaving H-scene flow automation enabled and confirm the configured H-scene flow still operates independently.
+
+## 6. Dedicated Aibu kiss mode
+
+- Enable Aibu and leave `UseAibuKissMode = true`; start a kiss without physically holding the left mouse button and confirm the game's dedicated Aibu kiss camera/mouth action remains active.
+- Confirm the action does not repeatedly cycle between kiss start and immediate cleanup.
+- Set `UseAibuKissMode = false` and confirm Aibu uses the generic trigger path instead of the dedicated held-mouth path.
+- With `AlwaysKiss = false`, leave the proximity continuation envelope and confirm the dedicated hold gate is released and the game exits normally.
+- With `AlwaysKiss = true`, confirm the dedicated Aibu kiss remains active regardless of camera position.
+- Toggle `UseAibuKissMode` during an active dedicated Aibu kiss (including through `ToggleAibuKissModeKey`) and confirm the current dedicated kiss is released before switching paths.
 - Exercise finish actions and position changes and confirm the continuation gate is released whenever AutoKiss yields or stops.
-- In a multi-female scene, confirm only the primary AutoKiss-owned `HandCtrl` is affected.
-- Disable `UseAibuKissMode` during an active dedicated Aibu kiss and confirm AutoKiss releases the current kiss so normal H-scene input can recover.
+- Start with and without an existing Aibu item; after AutoKiss ends, confirm restoration is conservative and does not overwrite a finish action.
 
-## Aibu recovery
-
-- Start with no active Aibu item.
-- Start with an active Aibu item.
-- End AutoKiss normally and verify conservative restoration.
-- Trigger a finish action and confirm that recovery does not overwrite the finish input.
-
-## Compatibility
+## 7. Optional-plugin compatibility
 
 ### SensibleH
 
-- Not installed.
-- Installed but disabled.
-- `VrOnly` in a non-VR scene.
-- Enabled with kiss support.
-- Enabled with EyeNeck control.
-- Test all `KissEngineProvider` and `GazeProvider` values.
+Test SensibleH absent, installed but disabled, `VrOnly` in non-VR, and enabled. Exercise all `KissEngineProvider` and `GazeProvider` values. When EyeNeck control is operational, confirm AutoKiss does not simultaneously own the same gaze state.
 
 ### CyuNoVR
 
-- Not installed.
-- Installed and disabled.
-- Installed and enabled.
-- Confirm that AutoKiss does not control tongue or French-kiss presentation.
+Test CyuNoVR absent, installed/disabled, and installed/enabled. Confirm AutoKiss Flow reports compatibility state but does not control tongue or French-kiss presentation.
 
-## Settings UI input safety
+## 8. Settings UI
 
-- Open BepInEx Configuration Manager while AutoKiss is armed in an H scene.
-- Toggle `AlwaysKiss` from OFF to ON while the Configuration Manager window remains open. Confirm no new automatic kiss starts, the cursor remains usable in the settings UI, and settings/keyboard interaction is not disrupted by AutoKiss.
-- If an AutoKiss-owned kiss is already active when Configuration Manager opens, confirm the kiss is released so the settings UI receives normal input.
-- Close Configuration Manager and immediately transition to the game's own settings (`Config`) scene. Confirm AutoKiss does not reacquire a kiss during the transition or while the game settings are open.
-- Return to the H scene and confirm acquisition resumes only after the short UI transition grace has elapsed.
-- Repeat with `AlwaysKiss = false` while the camera is already inside the proximity start envelope; automatic acquisition must likewise wait until settings UI ownership is released.
+### Configuration Manager / game Config priority
 
-## Performance regression
+- Open Configuration Manager while AutoKiss is armed and confirm no new automatic kiss starts while the window owns input.
+- If a plugin-owned kiss is active when Configuration Manager opens, confirm it is released.
+- Transition from Configuration Manager to the game's `Config` scene and confirm AutoKiss does not reacquire during the UI transition or while Config is open.
+- Return to H and confirm acquisition resumes after the short transition grace.
 
-- In a populated H scene, leave AutoKiss enabled for several minutes without starting a kiss and confirm there is no regular sub-second or approximately one-second hitch.
-- Repeat while moving the camera and changing positions; cached scene, target, action-bridge, and camera references should recover only when their underlying Unity objects actually change.
-- Set `AutoKissEnabled = false` while leaving the plugin master switch enabled and confirm periodic scene/proximity/camera/compatibility/action-bridge work no longer causes visible hitching.
-- Re-enable AutoKiss and confirm the cached context is rediscovered and normal proximity behavior resumes.
-- Test with SensibleH absent and with CyuNoVR installed to exercise negative optional-type caching and cached compatibility configuration reads.
-- Confirm ordinary play does not perform periodic full camera candidate rescans while the current gameplay camera remains valid.
+### In-game AutoKiss Flow panel
 
-## Debug behavior
+- In Free H, confirm the panel appears expanded when `ShowPreHSettingsPanel = true` and can collapse/expand through `AK-` / `AK+`.
+- Confirm section headers remain visually distinguishable from the panel background.
+- On a fresh install with no H-position catalog, confirm the catalog guidance appears only until positions have been discovered/cached.
+- Change the exposed gameplay/H-flow settings and confirm Configuration Manager reflects the same `ConfigEntry` values.
+- For each normal shortcut, capture plain and Ctrl/Alt/Shift-modified keys. Confirm Esc cancels and Backspace/Delete clears the binding to `Not Set` without firing it.
+- Confirm **Reset** restores each shortcut's configured default: `ToggleAlwaysKissKey` → `K`; `ToggleAutoKissKey` and `ToggleAibuKissModeKey` → `Not Set`.
+- In a non-VR H scene, confirm the collapsed top-right icon is transparent until hovered, remains visible while expanded, and returns to transparent after collapsing.
+- Hover the collapsed H-scene hotspot without clicking and confirm an active AutoKiss is not released.
+- Open and operate the H-scene panel during an active AutoKiss and confirm merely opening/hovering/clicking ordinary controls does not suspend AutoKiss; collapsing the panel must not be required for AutoKiss to continue.
+- Click controls over underlying Free H/H-scene UI and confirm the same click does not normally pass through to the game. Record a reproduction if legacy KKS input still permits click-through.
+- Start H with panel-selected initial location/position/clothing settings and confirm the same values drive H-scene flow.
 
-- Confirm `ToggleAlwaysKissKey` defaults to `K` and all other shortcuts, including `ToggleAibuKissModeKey`, default to `Not Set`.
-- Confirm the diagnostics overlay is initially disabled.
-- Confirm debug-only entries are hidden when Debug Mode is disabled.
-- Confirm no snapshot file is created.
+## 9. Performance and diagnostics
 
-- Select a concrete Sonyu position marked `[-]` at the current H point with `SonyuPositionFallback = FirstAvailableSonyu`; confirm the log explicitly reports that the preferred position was unavailable and identifies the fallback position. Then select a `[+]` position and confirm that exact ID is queued.
+- Leave AutoKiss enabled in a populated H scene for several minutes and confirm there is no regular sub-second or approximately one-second hitch while idle.
+- Repeat while moving the camera and changing positions; cached scene/target/action/camera references should recover only when underlying Unity objects change.
+- Set `AutoKissEnabled = false` and confirm normal proximity/camera/compatibility/action polling no longer causes periodic work, while explicitly enabled H-scene flow remains functional.
+- Re-enable AutoKiss and confirm normal context discovery and proximity behavior return.
+- Exercise SensibleH-absent and CyuNoVR-installed configurations to cover optional-type/config caching.
+- With Debug Mode enabled, verify diagnostic logging/overlay information needed for the scenario under test.

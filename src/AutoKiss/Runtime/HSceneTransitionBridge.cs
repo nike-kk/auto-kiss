@@ -1,12 +1,11 @@
-﻿// AutoKiss source file: HSceneTransitionBridge.cs
-// Purpose: Resolves safe Sonyu animation candidates and asks the vanilla H-scene controller to change to them.
-// Notes: Reflection is cached per HSceneProc. No per-frame scene-wide scans are performed.
+// AutoKiss Flow source file: HSceneTransitionBridge.cs
+// Purpose: Resolves initial H-position and delayed Sonyu candidates and asks vanilla HSceneProc to change to them.
+// Notes: Reflection is cached per HSceneProc. Runtime animation changes are queued through HFlag.selectAnimationListInfo.
 
 using System;
 using System.Collections;
 using System.Reflection;
 using BepInEx.Logging;
-using HarmonyLib;
 using UnityEngine;
 
 namespace AutoKiss
@@ -15,31 +14,26 @@ namespace AutoKiss
     {
         private readonly PluginConfig _config;
         private readonly ManualLogSource _log;
-        private readonly Harmony _harmony;
 
         private object _hSceneProc;
         private object _hFlag;
         private IList _femaleList;
         private IList _categories;
         private IList _useAnimationLists;
+        private IList _allAnimationLists;
         private MethodInfo _changeAnimatorMethod;
-        private MethodInfo _loadAnimationListInfoMethod;
         private string _boundIdentity = "-";
-        private string _patchStatus = "unresolved";
         private bool _disposed;
 
         internal HSceneTransitionBridge(PluginConfig config, ManualLogSource log)
         {
             _config = config;
             _log = log;
-            _harmony = new Harmony(Plugin.PluginGuid + ".hsceneflow");
-            HSceneFlowPatchGate.Observer = this;
-            TryPatchInitialSelection();
         }
 
         internal string Status
         {
-            get { return _boundIdentity + "; startPatch=" + _patchStatus; }
+            get { return _boundIdentity; }
         }
 
         internal string ModeName
@@ -61,41 +55,67 @@ namespace AutoKiss
             get { return ContainsModeName(ModeName, "aibu"); }
         }
 
-        internal bool IsPreferredSonyuPosition
-        {
-            get
-            {
-                RefreshCachedMembers();
-                if (_hSceneProc == null || _hFlag == null || !IsSonyuMode)
-                {
-                    return false;
-                }
-
-                object target = ResolveSonyuTarget(_hSceneProc, true, true);
-                object current = ReflectionAccess.GetMemberValue(
-                    _hFlag, "nowAnimationInfo", "currentAnimationInfo");
-                if (target == null || current == null)
-                {
-                    return false;
-                }
-                if (ReferenceEquals(target, current))
-                {
-                    return true;
-                }
-
-                int targetId = ReadInt(target, "id");
-                int currentId = ReadInt(current, "id");
-                return targetId >= 0 && targetId == currentId;
-            }
-        }
-
         internal bool IsStandardOneToOneContext
         {
             get
             {
                 RefreshCachedMembers();
                 return _hSceneProc != null && _femaleList != null && _femaleList.Count == 1 &&
-                    !ContainsSpecialCategory(_categories) && ResolveSonyuList() != null;
+                    !ContainsSpecialCategory(_categories) && _useAnimationLists != null;
+            }
+        }
+
+        // H-scene flow requests are deferred until the actual H characters, animation catalogs,
+        // HFlag, and current animation are all initialized. This avoids treating an early null as a
+        // permanent failure during scene startup.
+        internal bool IsReadyForFlow
+        {
+            get
+            {
+                RefreshCachedMembers();
+                if (_hSceneProc == null || _hFlag == null || _femaleList == null ||
+                    _femaleList.Count == 0 || _useAnimationLists == null || _allAnimationLists == null)
+                {
+                    return false;
+                }
+
+                object current = ReflectionAccess.GetMemberValue(
+                    _hFlag, "nowAnimationInfo", "currentAnimationInfo");
+                if (current == null)
+                {
+                    return false;
+                }
+
+                string mode = ModeName;
+                return !String.IsNullOrEmpty(mode) && mode != "-" &&
+                    mode.IndexOf("none", StringComparison.OrdinalIgnoreCase) < 0;
+            }
+        }
+
+        internal bool IsPreferredInitialPosition
+        {
+            get
+            {
+                RefreshCachedMembers();
+                if (_hFlag == null || String.Equals(_config.InitialHPosition.Value,
+                    HPositionCatalog.GameDefaultKey, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+
+                int modeIndex;
+                int id;
+                if (!HPositionCatalog.TryParseKey(_config.InitialHPosition.Value, out modeIndex, out id))
+                {
+                    return false;
+                }
+
+                object current = ReflectionAccess.GetMemberValue(_hFlag, "nowAnimationInfo", "currentAnimationInfo");
+                if (current == null)
+                {
+                    return false;
+                }
+                return ReadModeIndex(current) == modeIndex && ReadInt(current, "id") == id;
             }
         }
 
@@ -118,16 +138,19 @@ namespace AutoKiss
             _femaleList = null;
             _categories = null;
             _useAnimationLists = null;
+            _allAnimationLists = null;
             _changeAnimatorMethod = null;
             _boundIdentity = BuildIdentity(_hSceneProc);
             RefreshCachedMembers();
 
             if (_hSceneProc != null)
             {
-                // Capture once when a new HSceneProc becomes available. This seeds/persists the
-                // position catalog even when H-scene flow automation itself is disabled.
                 SonyuPositionCatalog.CaptureFromHSceneProc(_hSceneProc);
-                _log.LogInfo("AutoKiss H-scene transition bridge bound: " + Status);
+                HPositionCatalog.CaptureFromHSceneProc(_hSceneProc);
+                if (_log != null)
+                {
+                    _log.LogInfo("AutoKiss Flow H-scene transition bridge bound: " + Status);
+                }
             }
         }
 
@@ -138,52 +161,145 @@ namespace AutoKiss
             _femaleList = null;
             _categories = null;
             _useAnimationLists = null;
+            _allAnimationLists = null;
             _changeAnimatorMethod = null;
             _boundIdentity = "-";
             SonyuPositionCatalog.ClearCurrentAvailability();
+            HPositionCatalog.ClearCurrentAvailability();
         }
 
-        // Initial normal H startup calls LoadAnimationListInfo(-1, -1). KK exposes a direct
-        // appointAction for its Sonyu ID 4. KKS uses a different animation-data model and its
-        // numeric IDs are not assumed to match KK, so KKS always applies the selected target after
-        // H initialization through the normal animation-change path.
-        internal bool TryOverrideInitialAppointAction(
-            object instance,
-            int category,
-            int appointAction,
-            out int replacement)
+
+        // Resolves the configured initial position from the full game list, independent of the
+        // current H point. The location bridge uses the candidate's category list to find a
+        // compatible H point before the position is requested from the current-use list.
+        internal bool TryGetPreferredInitialAnimation(out object animation, out string reason)
         {
-            replacement = appointAction;
-            if (_disposed || !_config.Enabled.Value || !_config.StartHSceneInSonyu.Value || instance == null ||
-                category != -1 || appointAction != -1)
+            animation = null;
+            reason = "";
+            RefreshCachedMembers();
+            if (_hSceneProc == null || _allAnimationLists == null)
             {
+                reason = "full H-position catalog is not available in the active H scene";
                 return false;
             }
 
-            if (!String.Equals(instance.GetType().Name, "HSceneProc", StringComparison.Ordinal))
+            int modeIndex;
+            int id;
+            if (!HPositionCatalog.TryParseKey(_config.InitialHPosition.Value, out modeIndex, out id))
             {
+                reason = "configured initial H position is Game Default or invalid";
                 return false;
             }
 
-            IList females = ReflectionAccess.GetMemberValue(instance, "lstFemale", "females") as IList;
-            IList categories = ReflectionAccess.GetMemberValue(instance, "categorys", "categories") as IList;
-            if (females == null || females.Count != 1 || ContainsSpecialCategory(categories))
+            IList list = ResolveAllModeList(modeIndex);
+            animation = FindById(list, id);
+            if (animation == null)
             {
+                reason = "configured initial H position was not found in the full installed-game list";
                 return false;
+            }
+            reason = "resolved preferred initial H position " + DescribeAnimation(animation);
+            return true;
+        }
+
+        // Resolves the preferred delayed Sonyu target from the full list. This deliberately does
+        // not apply SonyuPositionFallback: fallback is a last resort only after compatible-point
+        // discovery has failed.
+        internal bool TryGetPreferredSonyuAnimation(out object animation, out string reason)
+        {
+            animation = null;
+            reason = "";
+            RefreshCachedMembers();
+            if (_hSceneProc == null || _allAnimationLists == null)
+            {
+                reason = "full Sonyu catalog is not available in the active H scene";
+                return false;
+            }
+
+            IList sonyu = ResolveAllModeList(2);
+            if (sonyu == null || sonyu.Count == 0)
+            {
+                reason = "no Sonyu positions exist in the full active-game list";
+                return false;
+            }
+
+            if (_config.SonyuTargetPosition.Value == SonyuPositionCatalog.FirstAvailableId)
+            {
+                animation = FirstNonNull(sonyu);
+            }
+            else if (_config.SonyuTargetPosition.Value == SonyuPositionCatalog.MissionaryAutoId)
+            {
+                animation = FindMissionaryByName(sonyu);
+            }
+            else
+            {
+                animation = FindById(sonyu, _config.SonyuTargetPosition.Value);
+            }
+
+            if (animation == null)
+            {
+                reason = "preferred Sonyu target was not found in the full installed-game list";
+                return false;
+            }
+            reason = "resolved preferred Sonyu target " + DescribeAnimation(animation);
+            return true;
+        }
+
+        internal bool TryTransitionToInitialPosition(out string reason)
+        {
+            reason = "";
+            RefreshCachedMembers();
+            if (_hSceneProc == null || _hFlag == null)
+            {
+                reason = "initial H position unavailable: HSceneProc/HFlag not resolved";
+                return false;
+            }
+            if (!IsStandardOneToOneContext)
+            {
+                reason = "initial H position override is limited to normal one-to-one H scenes";
+                return false;
+            }
+            if (String.Equals(_config.InitialHPosition.Value, HPositionCatalog.GameDefaultKey, StringComparison.Ordinal))
+            {
+                reason = "initial H position kept game default";
+                return true;
             }
 
 #if KKS
-            return false;
-#else
-            object target = ResolveSonyuTarget(instance, true, false);
-            if (target == null || ReadInt(target, "id") != 4)
+            // KKS has a native MovePointByChangeAnim path. Queue the preferred animation from the
+            // full installed-game list even when it is unavailable at the current H point; the
+            // game's action-change flow can then relocate to a compatible H point itself.
+            object nativePreferred;
+            string nativeReason;
+            if (TryGetPreferredInitialAnimation(out nativePreferred, out nativeReason) && nativePreferred != null)
             {
+                return QueueAnimationChange(nativePreferred,
+                    "selected initial H position through KKS native point resolution: " +
+                    DescribeAnimation(nativePreferred), out reason);
+            }
+#endif
+
+            bool fallbackUsed;
+            object target = ResolveInitialTarget(true, out fallbackUsed);
+            if (target == null)
+            {
+                if (_config.InitialHPositionFallback.Value == InitialHPositionFallback.GameDefault)
+                {
+                    reason = "preferred initial H position " +
+                        HPositionCatalog.Describe(_config.InitialHPosition.Value, _log) +
+                        " is unavailable; kept game default";
+                    return true;
+                }
+                reason = "no usable initial H position is available in the requested mode";
                 return false;
             }
 
-            replacement = 4;
-            return true;
-#endif
+            string label = DescribeAnimation(target);
+            string prefix = fallbackUsed
+                ? ("preferred " + HPositionCatalog.Describe(_config.InitialHPosition.Value, _log) +
+                    " is unavailable at the current H point; fallback selected ")
+                : "selected initial H position ";
+            return QueueAnimationChange(target, prefix + label, out reason);
         }
 
         internal bool CanTransitionToSonyu(out string reason)
@@ -200,7 +316,15 @@ namespace AutoKiss
                 reason = "Sonyu automation is limited to normal one-to-one H scenes";
                 return false;
             }
-            if (ResolveSonyuTarget(_hSceneProc, true, true) == null)
+#if KKS
+            object nativePreferred;
+            string nativeReason;
+            if (TryGetPreferredSonyuAnimation(out nativePreferred, out nativeReason) && nativePreferred != null)
+            {
+                return true;
+            }
+#endif
+            if (ResolveSonyuTarget(true, true) == null)
             {
                 reason = "no usable Sonyu animation is available in the current H context";
                 return false;
@@ -208,9 +332,6 @@ namespace AutoKiss
             return true;
         }
 
-        // Queue the same animation-selection state consumed by HSceneProc.Update. This keeps the
-        // actual ChangeAnimator call inside the game's normal update path; direct reflection invoke
-        // is retained only as a fail-soft fallback for variants that do not expose those fields.
         internal bool TryTransitionToSonyu(out string reason)
         {
             reason = "";
@@ -220,8 +341,19 @@ namespace AutoKiss
                 return false;
             }
 
-            object preferredTarget = ResolveSonyuTarget(_hSceneProc, true, false);
-            object target = ResolveSonyuTarget(_hSceneProc, true, true);
+#if KKS
+            object nativePreferred;
+            string nativeReason;
+            if (TryGetPreferredSonyuAnimation(out nativePreferred, out nativeReason) && nativePreferred != null)
+            {
+                return QueueAnimationChange(nativePreferred,
+                    "selected Sonyu position through KKS native point resolution: " +
+                    DescribeAnimation(nativePreferred), out reason);
+            }
+#endif
+
+            object preferredTarget = ResolveSonyuTarget(true, false);
+            object target = ResolveSonyuTarget(true, true);
             if (target == null)
             {
                 reason = "Sonyu target resolution failed";
@@ -231,10 +363,32 @@ namespace AutoKiss
             bool fallbackUsed = preferredTarget == null &&
                 _config.SonyuPositionFallback.Value == SonyuPositionFallback.FirstAvailableSonyu;
             string label = DescribeAnimation(target);
-            string fallbackPrefix = fallbackUsed
+            string prefix = fallbackUsed
                 ? ("preferred " + SonyuPositionCatalog.Describe(_config.SonyuTargetPosition.Value, _log) +
                     " is unavailable at the current H point; fallback selected ")
-                : "";
+                : "selected Sonyu position ";
+            return QueueAnimationChange(target, prefix + label, out reason);
+        }
+
+        internal string DescribePreferredSonyuTarget()
+        {
+            object target = ResolveSonyuTarget(true, true);
+            return target == null ? "unresolved" : DescribeAnimation(target);
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+            _disposed = true;
+            Invalidate();
+        }
+
+        private bool QueueAnimationChange(object target, string description, out string reason)
+        {
+            reason = "";
             object click = ReflectionAccess.GetMemberValue(_hFlag, "click");
             Type clickType = click == null ? ReflectionAccess.GetMemberType(_hFlag.GetType(), "click") : click.GetType();
             object actionChange = ReflectionAccess.FindEnumValue(clickType, "actionChange", "action_change");
@@ -248,8 +402,11 @@ namespace AutoKiss
             if (selected)
             {
                 ReflectionAccess.SetMemberValue(_hFlag, false, "voiceWait");
-                reason = fallbackPrefix + "queued vanilla Sonyu position change: " + label;
-                _log.LogInfo("AutoKiss " + reason);
+                reason = "queued vanilla position change: " + description;
+                if (_log != null)
+                {
+                    _log.LogInfo("AutoKiss Flow " + reason);
+                }
                 return true;
             }
 
@@ -262,130 +419,72 @@ namespace AutoKiss
             try
             {
                 _changeAnimatorMethod.Invoke(_hSceneProc, new object[] { target, false });
-                reason = fallbackPrefix + "invoked vanilla Sonyu position change: " + label;
-                _log.LogInfo("AutoKiss " + reason);
+                reason = "invoked vanilla position change: " + description;
+                if (_log != null)
+                {
+                    _log.LogInfo("AutoKiss Flow " + reason);
+                }
                 return true;
             }
             catch (TargetInvocationException ex)
             {
                 Exception inner = ex.InnerException ?? ex;
-                reason = "Sonyu transition failed: " + inner.GetType().Name + ": " + inner.Message;
+                reason = "position transition failed: " + inner.GetType().Name + ": " + inner.Message;
                 return false;
             }
             catch (Exception ex)
             {
-                reason = "Sonyu transition failed: " + ex.GetType().Name + ": " + ex.Message;
+                reason = "position transition failed: " + ex.GetType().Name + ": " + ex.Message;
                 return false;
             }
         }
 
-        internal string DescribePreferredSonyuTarget()
+        private object ResolveInitialTarget(bool allowConfiguredFallback, out bool fallbackUsed)
         {
-            object target = ResolveSonyuTarget(_hSceneProc, true, true);
-            return target == null ? "unresolved" : DescribeAnimation(target);
+            fallbackUsed = false;
+            if (_hSceneProc == null)
+            {
+                return null;
+            }
+
+            HPositionCatalog.CaptureFromHSceneProc(_hSceneProc);
+            int modeIndex;
+            int id;
+            if (!HPositionCatalog.TryParseKey(_config.InitialHPosition.Value, out modeIndex, out id))
+            {
+                return null;
+            }
+
+            IList list = ResolveModeList(modeIndex);
+            if (list == null || list.Count == 0)
+            {
+                return null;
+            }
+
+            object selected = FindById(list, id);
+            if (selected != null)
+            {
+                return selected;
+            }
+
+            if (allowConfiguredFallback &&
+                _config.InitialHPositionFallback.Value == InitialHPositionFallback.FirstAvailableSameMode)
+            {
+                fallbackUsed = true;
+                return FirstNonNull(list);
+            }
+            return null;
         }
 
-        public void Dispose()
-        {
-            if (_disposed)
-            {
-                return;
-            }
-
-            _disposed = true;
-            if (ReferenceEquals(HSceneFlowPatchGate.Observer, this))
-            {
-                HSceneFlowPatchGate.Observer = null;
-            }
-            try { _harmony.UnpatchSelf(); }
-            catch { }
-            Invalidate();
-        }
-
-        private void TryPatchInitialSelection()
-        {
-            try
-            {
-                Type type = ReflectionAccess.FindLoadedType("HSceneProc");
-                if (type == null)
-                {
-                    _patchStatus = "HSceneProc type unresolved";
-                    return;
-                }
-
-                _loadAnimationListInfoMethod = ReflectionAccess.FindMethod(type, "LoadAnimationListInfo", 2);
-                if (_loadAnimationListInfoMethod == null)
-                {
-                    _patchStatus = "LoadAnimationListInfo unresolved";
-                    return;
-                }
-
-                HarmonyMethod prefix = new HarmonyMethod(
-                    typeof(HSceneFlowPatchGate), "LoadAnimationListInfoPrefix");
-                HarmonyPatchCompat.Patch(
-                    _harmony, _loadAnimationListInfoMethod, prefix, null, null, null, null);
-                _patchStatus = "ready";
-            }
-            catch (Exception ex)
-            {
-                _patchStatus = "patch failed: " + ex.GetType().Name;
-                _log.LogWarning("AutoKiss H-scene initial Sonyu patch failed: " + ex);
-            }
-        }
-
-        private void RefreshCachedMembers()
+        private object ResolveSonyuTarget(bool respectTargetPreference, bool allowConfiguredFallback)
         {
             if (_hSceneProc == null)
             {
-                return;
-            }
-
-            _hFlag = ReflectionAccess.GetMemberValue(_hSceneProc, "flags", "flag", "hFlag");
-            _femaleList = ReflectionAccess.GetMemberValue(_hSceneProc, "lstFemale", "females") as IList;
-            _categories = ReflectionAccess.GetMemberValue(_hSceneProc, "categorys", "categories") as IList;
-            _useAnimationLists = ReflectionAccess.GetMemberValue(
-                _hSceneProc, "lstUseAnimInfo", "useAnimationLists") as IList;
-            if (_changeAnimatorMethod == null)
-            {
-                _changeAnimatorMethod = ReflectionAccess.FindMethod(
-                    _hSceneProc.GetType(), "ChangeAnimator", 2);
-            }
-        }
-
-        private IList ResolveSonyuList()
-        {
-            if (_useAnimationLists == null || _useAnimationLists.Count <= 2)
-            {
-                return null;
-            }
-            try { return _useAnimationLists[2] as IList; }
-            catch { return null; }
-        }
-
-        private object ResolveSonyuTarget(
-            object hSceneProc,
-            bool respectTargetPreference,
-            bool allowConfiguredFallback)
-        {
-            if (hSceneProc == null)
-            {
                 return null;
             }
 
-            // This path runs only when a flow target is actually being resolved. It supplements
-            // the lazily loaded global catalog without adding per-frame H-scene list traversal.
-            SonyuPositionCatalog.CaptureFromHSceneProc(hSceneProc);
-
-            IList lists = ReflectionAccess.GetMemberValue(
-                hSceneProc, "lstUseAnimInfo", "useAnimationLists") as IList;
-            if (lists == null || lists.Count <= 2)
-            {
-                return null;
-            }
-
-            IList sonyu;
-            try { sonyu = lists[2] as IList; }
-            catch { sonyu = null; }
+            SonyuPositionCatalog.CaptureFromHSceneProc(_hSceneProc);
+            IList sonyu = ResolveModeList(2);
             if (sonyu == null || sonyu.Count == 0)
             {
                 return null;
@@ -416,12 +515,52 @@ namespace AutoKiss
             {
                 return FirstNonNull(sonyu);
             }
-
             return null;
+        }
+
+        private void RefreshCachedMembers()
+        {
+            if (_hSceneProc == null)
+            {
+                return;
+            }
+            _hFlag = ReflectionAccess.GetMemberValue(_hSceneProc, "flags", "flag", "hFlag");
+            _femaleList = ReflectionAccess.GetMemberValue(_hSceneProc, "lstFemale", "females") as IList;
+            _categories = ReflectionAccess.GetMemberValue(_hSceneProc, "categorys", "categories") as IList;
+            _useAnimationLists = ReflectionAccess.GetMemberValue(_hSceneProc, "lstUseAnimInfo", "useAnimationLists") as IList;
+            _allAnimationLists = ReflectionAccess.GetMemberValue(_hSceneProc, "lstAnimInfo", "animationLists") as IList;
+            if (_changeAnimatorMethod == null)
+            {
+                _changeAnimatorMethod = ReflectionAccess.FindMethod(_hSceneProc.GetType(), "ChangeAnimator", 2);
+            }
+        }
+
+        private IList ResolveModeList(int modeIndex)
+        {
+            if (_useAnimationLists == null || modeIndex < 0 || modeIndex >= _useAnimationLists.Count)
+            {
+                return null;
+            }
+            try { return _useAnimationLists[modeIndex] as IList; }
+            catch { return null; }
+        }
+
+        private IList ResolveAllModeList(int modeIndex)
+        {
+            if (_allAnimationLists == null || modeIndex < 0 || modeIndex >= _allAnimationLists.Count)
+            {
+                return null;
+            }
+            try { return _allAnimationLists[modeIndex] as IList; }
+            catch { return null; }
         }
 
         private static object FindMissionaryByName(IList sonyu)
         {
+            if (sonyu == null)
+            {
+                return null;
+            }
             for (int i = 0; i < sonyu.Count; i++)
             {
                 object candidate = SafeGet(sonyu, i);
@@ -435,11 +574,15 @@ namespace AutoKiss
             return null;
         }
 
-        private static object FindById(IList sonyu, int id)
+        private static object FindById(IList list, int id)
         {
-            for (int i = 0; i < sonyu.Count; i++)
+            if (list == null)
             {
-                object candidate = SafeGet(sonyu, i);
+                return null;
+            }
+            for (int i = 0; i < list.Count; i++)
+            {
+                object candidate = SafeGet(list, i);
                 if (ReadInt(candidate, "id") == id)
                 {
                     return candidate;
@@ -450,8 +593,7 @@ namespace AutoKiss
 
         private object ResolveHSceneProc(object controller)
         {
-            if (controller != null && String.Equals(
-                controller.GetType().Name, "HSceneProc", StringComparison.Ordinal))
+            if (controller != null && String.Equals(controller.GetType().Name, "HSceneProc", StringComparison.Ordinal))
             {
                 return controller;
             }
@@ -461,7 +603,6 @@ namespace AutoKiss
             {
                 return null;
             }
-
             try
             {
                 UnityEngine.Object[] candidates = Resources.FindObjectsOfTypeAll(type);
@@ -509,6 +650,17 @@ namespace AutoKiss
                 return -1;
             }
             try { return Convert.ToInt32(value); }
+            catch { return -1; }
+        }
+
+        private static int ReadModeIndex(object target)
+        {
+            object mode = ReflectionAccess.GetMemberValue(target, "mode");
+            if (mode == null)
+            {
+                return -1;
+            }
+            try { return Convert.ToInt32(mode); }
             catch { return -1; }
         }
 

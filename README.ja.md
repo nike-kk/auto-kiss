@@ -1,10 +1,10 @@
-# AutoKiss
+# AutoKiss Flow
 
-AutoKissは、**コイカツ（KK）**および**コイカツ！サンシャイン（KKS）**向けのBepInEx 5プラグインです。通常の非VR Hシーンで、カメラと口元の接近からキスを開始するほか、任意の`AlwaysKiss`モードではカメラ位置に関係なく自動キスの所有状態を維持できます。Aibuでゲーム標準の専用キスモード（専用カメラを含む）を使うかは`UseAibuKissMode`で別途選択できます。
+AutoKiss Flowは、**コイカツ（KK）**および**コイカツ！サンシャイン（KKS）**向けのBepInEx 5プラグインです。通常の非VR Hシーンで、カメラと口元の接近からゲームのキス動作を開始できるほか、任意の`AlwaysKiss`モードではカメラ位置に関係なく自動キスの所有状態を維持できます。
 
-接近判定、モード判定、Finishアクションのポリシー、AutoKissの状態機械はこのプラグインが管理します。ゲーム側のキス実行にはAutoKiss内蔵エンジンを使用し、必要に応じてSensibleHをフォールバックまたは明示的なプロバイダーとして利用できます。
+キス自動化を中心機能としつつ、接近判定、モード判定、Finishアクションのポリシー、Hシーン進行の自動化をこのプラグインが管理します。ゲーム側のキス実行にはAutoKiss内蔵エンジンを使用し、必要に応じてSensibleHをフォールバックまたは明示的なプロバイダーとして利用できます。
 
-> **バージョン：** `0.4.0`
+> **バージョン：** `0.5.0`
 
 English: [README.md](README.md)  
 简体中文: [README.zh-CN.md](README.zh-CN.md)
@@ -13,8 +13,8 @@ English: [README.md](README.md)
 
 | ゲーム | DLL | リリースZIP |
 | --- | --- | --- |
-| コイカツ | `KK_AutoKiss.dll` | `AutoKiss_v0.4.0_KK.zip` |
-| コイカツ！サンシャイン | `KKS_AutoKiss.dll` | `AutoKiss_v0.4.0_KKS.zip` |
+| コイカツ | `KK_AutoKissFlow.dll` | `AutoKissFlow_v0.5.0_KK.zip` |
+| コイカツ！サンシャイン | `KKS_AutoKissFlow.dll` | `AutoKissFlow_v0.5.0_KKS.zip` |
 
 KK版とKKS版は別ビルドです。対象ゲームに対応するDLLだけを導入してください。
 
@@ -27,9 +27,12 @@ KK版とKKS版は別ビルドです。対象ゲームに対応するDLLだけを
 - 必要に応じてWorld distanceも距離判定に加える
 - Aibu・Houshi・Sonyuをそれぞれ独立して有効／無効にする
 - `UseAibuKissMode = true`ではゲーム標準のAibu専用キスカメラと継続入力を使用し、OFFでは汎用AutoKiss経路を使用する
-- `StartHSceneInSonyu`を有効にすると、対象となる通常の1対1 HシーンをSonyuから開始する
-- `AutoTransitionAibuToSonyu`を有効にすると、Aibuで開始した対象Hシーンを設定時間後にSonyuへ自動遷移させる
-- インストール済みゲームのSonyu体位カタログを検出して対象体位を選択し、`正常位 / Missionary`、`First Available`、フォールバックを利用できるようにする
+- 開始Hポイントを、ゲームのHPointMoveに対応した2つのプルダウン（`寝`/`立ち`等に対応する場所タイプと、`00`～`29`の2桁ポイント番号）で指定する。番号は、選択した場所タイプに属するHポイントをゲームのネイティブ順に並べたときの0始まりの番号として扱う
+- Free Hのキャラカード／マップ選択画面にコンパクトな設定パネルを表示し、非VR Hシーン中も画面右上のホバー時のみ見えるアイコンから開けるようにする。通常の3つのランタイムショートカットもこのパネルで変更できる
+- インストール済みゲームのカタログからAibu・Houshi・Sonyuの開始体位を選択し、現在地で実行できない場合はまずその体位と互換性のある最寄りHポイントへ移動する。KKSではさらにゲーム標準の`MovePointByChangeAnim`経路も最終的な移動候補として利用する
+- メイン女性の開始時衣服状態を`Game Default`、`Dressed`、`Half 1`、`Half 2`、`Undressed`、または部位別`Custom`で指定し、キャラクターカード自体は変更しない
+- 最終的な開始モードがAibuの対象Hシーンを設定時間後にSonyuへ自動遷移させ、既定で画面上にカウントダウンを表示する
+- 遅延遷移用のSonyu体位カタログを検出し、`正常位 / Missionary`、`First Available`、フォールバックを利用できるようにする
 - AutoKiss中のFinish動作を4種類のポリシーから選択する
 - 体位変更後も開始条件を満たす場合はAutoKissを継続または即時再開する
 - 設定に応じて、プラグイン所有のキスで中断されたAibuアイテムを復元する
@@ -37,7 +40,7 @@ KK版とKKS版は別ビルドです。対象ゲームに対応するDLLだけを
 - AutoKissが視線制御を所有するとき、首・視線・まばたき・目の開き具合を制御する
 - 任意のデバッグログと画面上診断オーバーレイを提供する
 
-AutoKissは、舌アニメーション、FrenchKiss強制、口ブレンドシェイプ、唾液表現を実装しません。
+AutoKiss Flowは、舌アニメーション、FrenchKiss強制、口ブレンドシェイプ、唾液表現を実装しません。
 
 ## 必要環境
 
@@ -61,14 +64,16 @@ AutoKissは、舌アニメーション、FrenchKiss強制、口ブレンドシ�
 対象ゲーム用のZIPをゲームルートへ展開します。
 
 ```text
-BepInEx/plugins/AutoKiss/KK_AutoKiss.dll
+BepInEx/plugins/AutoKissFlow/KK_AutoKissFlow.dll
 ```
 
 または、
 
 ```text
-BepInEx/plugins/AutoKiss/KKS_AutoKiss.dll
+BepInEx/plugins/AutoKissFlow/KKS_AutoKissFlow.dll
 ```
+
+> **旧AutoKissから更新する場合:** `KK_AutoKiss.dll` / `KKS_AutoKiss.dll` は削除してからAutoKiss Flowを導入してください。同一GUIDの旧DLLと新DLLを同時に読み込ませないためです。
 
 初回起動時に次の設定ファイルが生成されます。
 
@@ -84,9 +89,18 @@ KKS: BepInEx/config/com.autokiss.kks.cfg
 - AlwaysKiss：無効
 - Aibu：無効
 - Aibu専用キスモード：有効
-- HシーンをSonyuで開始：無効
+- Hシーン開始場所の上書き：無効
+- 開始場所タイプ：`Standing`
+- 開始場所番号：`00`
+- Free H開始前設定パネル：有効
+- Hシーン開始体位の上書き：無効
+- 開始体位：`Game Default`
+- 開始時衣服状態の上書き：無効
+- 開始時衣服プリセット：`Dressed`
 - 初期AibuからSonyuへ自動遷移：無効
 - Aibu→Sonyu遅延：`10秒`
+- Aibu→Sonyuカウントダウン表示：有効
+- カウントダウン形式：`ProgressBarAndSeconds`
 - Sonyu対象体位：`正常位 / Missionary (Auto)`
 - Houshi：無効
 - Sonyu：有効
@@ -96,7 +110,8 @@ KKS: BepInEx/config/com.autokiss.kks.cfg
 - KissEngineProvider：`Auto`
 - GazeProvider：`Auto`
 - Debug mode：無効
-- 診断オーバーレイ：無効
+- 診断オーバーレイ：Debug mode有効時は既定で有効
+- 診断ログサンプル：Debug mode有効時は既定で有効
 - AlwaysKissショートカット：`K`
 - その他のショートカット：`Not Set`
 
@@ -110,7 +125,7 @@ KKS: BepInEx/config/com.autokiss.kks.cfg
 
 1. General
 2. Modes
-3. H scene flow（`03 - H scene flow`）
+3. H scene flow
 4. Finish actions
 5. Distance
 6. Detection
@@ -120,7 +135,7 @@ KKS: BepInEx/config/com.autokiss.kks.cfg
 10. Shortcuts
 11. Debug
 
-デバッグ専用設定は`DebugMode`を有効にした場合だけ表示します。詳細は[docs/CONFIGURATION.md](docs/CONFIGURATION.md)を参照してください。
+デバッグ専用設定は`DebugMode`を有効にした場合だけ表示します。デバッグ専用ショートカットも`10 - Shortcuts`ではなく`11 - Debug`にまとめています。詳細は[docs/CONFIGURATION.md](docs/CONFIGURATION.md)を参照してください。
 
 ## リポジトリ
 
@@ -151,8 +166,8 @@ build-all.cmd
 生成物：
 
 ```text
-dist/AutoKiss_v0.4.0_KK.zip
-dist/AutoKiss_v0.4.0_KKS.zip
+dist/AutoKissFlow_v0.5.0_KK.zip
+dist/AutoKissFlow_v0.5.0_KKS.zip
 dist/SHA256SUMS.txt
 ```
 
@@ -163,7 +178,7 @@ dist/SHA256SUMS.txt
 - SensibleHは、任意のキスエンジンおよび視線プロバイダーとして使用できます。
 - SensibleHが`Disable`、または非VRで`VrOnly`の場合は非稼働として扱います。
 - CyuNoVRは診断と外部プラグイン競合情報のためにのみ確認します。
-- AutoKissは外部プラグインの設定を自動変更しません。
+- AutoKiss Flowは外部プラグインの設定を自動変更しません。
 
 詳細は[docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)を参照してください。
 
@@ -178,4 +193,4 @@ dist/SHA256SUMS.txt
 
 ## ライセンス
 
-AutoKissのソースコードは[MIT License](LICENSE)で公開します。
+AutoKiss Flowのソースコードは[MIT License](LICENSE)で公開します。

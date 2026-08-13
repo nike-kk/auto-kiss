@@ -1,8 +1,8 @@
-﻿# Architecture
+# Architecture
 
-AutoKiss is organized around a small number of runtime responsibilities. The code avoids direct references to `Assembly-CSharp.dll`; game types are resolved through tolerant reflection so the same source tree can support KK and KKS.
+AutoKiss Flow separates automatic-kiss policy, game-side kiss execution, H-scene flow automation, visual ownership, and UI input handling. The code does not reference `Assembly-CSharp.dll` directly; game types are resolved through tolerant reflection so one source tree can support both KK and KKS.
 
-## Runtime flow
+## Runtime composition
 
 ```text
 Unity lifecycle
@@ -18,124 +18,71 @@ AutoKissSession
     ├─ ProximityKissController
     │    └─ StandardKissBridge
     ├─ VisualEnhancementDriver
+    ├─ HSceneFlowController
+    │    ├─ HSceneLocationBridge
+    │    ├─ HSceneTransitionBridge
+    │    └─ HSceneAppearanceBridge
+    ├─ PreHSettingsPanel / HSceneFlowOverlay
     └─ DebugOverlay / DiagnosticFormatter
 ```
 
-## Core ownership
+## Ownership boundaries
 
-AutoKiss always owns:
+AutoKiss Flow owns:
 
 - non-VR H-scene detection;
-- camera and female target selection;
+- gameplay camera and female target selection;
 - optical/world distance calculation;
 - the automatic-kiss state machine, including proximity and `AlwaysKiss` policies;
-- mode filtering;
+- Aibu/Houshi/Sonyu mode filtering;
 - finish-action policy selection;
-- continuation after position changes;
-- debug state production.
+- continuation across position/context changes;
+- one-shot H-scene start/transition automation;
+- plugin-owned gaze/eye changes when the configured provider permits them;
+- its in-game settings UI and diagnostic state.
 
 The actual game-side kiss action is delegated to a kiss engine:
 
-- **AutoKiss engine**: game-native `HFlag`, `HandCtrl`, `AddKiss`, and `DragStart` paths;
+- **AutoKiss engine**: game-native `HFlag`, `HandCtrl`, `AddKiss`, `DragStart`, and Aibu mouth paths;
 - **SensibleH engine**: optional runtime integration when SensibleH is operational.
 
-`KissEngineProvider = Auto` tries the AutoKiss engine first and permits SensibleH only as a fallback.
+`KissEngineProvider = Auto` tries the AutoKiss engine first and permits SensibleH only as a fallback. Proximity/AlwaysKiss policy, mode filters, finish behavior, and H-scene flow remain owned by AutoKiss Flow regardless of the selected kiss engine.
 
-## Gaze ownership
+Gaze is a separate ownership domain from kiss execution. `GazeProvider = Auto` yields neck/eye ownership to SensibleH when its EyeNeck feature is operational; otherwise `VisualEnhancementDriver` changes only the properties it owns and restores only state it captured and modified.
 
-Neck, eye direction, blink, and eye-openness control are a separate ownership domain from kiss execution.
+## Proximity pipeline
 
-- `GazeProvider = Auto` yields to SensibleH when its EyeNeck feature is operational.
-- Otherwise, `VisualEnhancementDriver` owns only the properties it actually changes.
-- Restoration is ownership-based; AutoKiss does not restore state it did not capture and modify.
+### Gameplay camera resolution
 
-## Finish-action tracking
+`DesktopCameraResolver` identifies the player-view camera primarily from camera role and hierarchy rather than mouth visibility. This prevents an off-screen mouth from causing a UI, RenderTexture, or auxiliary camera to become the proximity origin.
 
-Sticky `HFlag.finish` values are not treated as the authoritative duration of a finish action. `StandardKissBridge` tracks a finish sequence using:
-
-- finish-value edges;
-- finish click values;
-- observed `SetPlay` transitions;
-- current animation name;
-- Animator transition state;
-- Houshi `rePlay` when available.
-
-The selected finish policy can stop the kiss, suppress the finish, keep the kiss while allowing the finish, or choose randomly per finish sequence.
-
-## Gameplay camera resolution
-
-`DesktopCameraResolver` identifies the player-view camera primarily from camera role and hierarchy rather than from whether the current mouth is visible. This is important because looking far away from a character must not cause a different live Unity camera to become the proximity origin.
-
-- cameras below `Canvas`, `UI`, `GUI`, or `EventSystem` hierarchy segments are rejected as gameplay cameras;
-- `Camera.main` and the normal `HScene/CameraBase` hierarchy are strong positive signals;
+- cameras below `Canvas`, `UI`, `GUI`, or `EventSystem` hierarchy segments are rejected;
+- `Camera.main` and the normal `HScene/CameraBase` hierarchy receive strong positive weight;
 - RenderTexture and back/auxiliary cameras are penalized;
-- mouth viewport visibility is only a small tie-breaker and cannot dominate camera identity;
-- while the selected camera remains valid, another camera must exceed it by a meaningful score margin before AutoKiss switches;
-- a genuinely stronger camera, such as a newly activated gameplay `MainCamera`, can still replace the current selection.
+- mouth viewport visibility is only a tie-breaker;
+- the current valid camera is retained unless a meaningfully stronger gameplay candidate appears.
 
-The diagnostics overlay reports full candidate transform paths and the reason the current camera was retained or replaced.
+### Female target selection
 
-## Multi-partner target selection
+`FemaleResolver` discovers character hierarchies at H-scene startup, during a short warm-up, and when cached targets become invalid. In proximity mode, already-discovered targets are rescored as the camera moves.
 
-`FemaleResolver` performs character hierarchy discovery when an H scene is first resolved, during a short warm-up, or after a cached target becomes invalid. In proximity mode it then rescales the already-discovered targets every frame as the camera moves. In scenes with more than one female character:
+For multi-female scenes, targets behind the camera are rejected, visible mouths are preferred, and distance uses the same optical/world policy as the kiss trigger. A small hysteresis prevents rapid target oscillation. If another target becomes meaningfully closer, AutoKiss Flow releases the current plugin-owned kiss before re-arming against the new target.
 
-- targets behind the active camera are rejected for normal selection;
-- visible mouths are preferred over off-screen mouths;
-- target distance follows the same optical/world-distance policy used for AutoKiss triggering;
-- a small distance hysteresis keeps the current target when two mouths are almost equally close;
-- when another target becomes meaningfully closer, the current plugin-owned kiss is released before the state machine arms against the newly selected mouth.
+This chooses the proximity target only; it does not force the game or an external kiss engine to execute a per-character kiss action. With `AlwaysKiss`, the H scene's primary female (`lstFemale[0]` with the primary `hand`) is preferred instead of camera-driven partner switching.
 
-This logic chooses the proximity target only. It does not explicitly tell the game or an external kiss engine which female character must receive the game-side kiss action.
+### Mouth anchor resolution
 
-When `AlwaysKiss` is active, camera proximity no longer selects the logical partner. `StandardKissBridge` exposes the H scene's primary female (`lstFemale[0]`, paired with the primary `hand` controller), and `FemaleResolver` prefers that target for diagnostics and gaze effects. The actual kiss action still remains a game-context action rather than a per-character command.
-
-## Mouth anchor resolution
-
-Proximity calculations use a stable facial mouth anchor rather than a tongue transform. `FemaleResolver` resolves mouth position as follows:
+Proximity uses a stable facial mouth anchor rather than tongue transforms:
 
 - exact `cf_J_MouthCavity` and `cf_J_MouthBase` anchors are preferred;
-- known facial mouth candidates must remain within `0.14` head-local units of the resolved head transform;
-- unknown mouth-like transforms are not guessed as proximity anchors;
-- `o_tang` and `cf_J_Tang_*` are never used as proximity anchors;
-- if no trustworthy mouth transform is available, a deterministic head-relative fallback point is used.
+- known facial candidates must remain within `0.14` head-local units of the resolved head;
+- unknown mouth-like transforms are not guessed;
+- `o_tang` and `cf_J_Tang_*` are never proximity anchors;
+- if no trustworthy mouth transform exists, a deterministic head-relative fallback is used.
 
-The same resolved point feeds viewport tests, look/face angles, optical/world distance, and multi-partner target scoring. This avoids a displaced tongue object causing either a missed kiss or a false-positive trigger.
+The same resolved point feeds viewport tests, look/face angles, optical/world distance, and target scoring.
 
-## Runtime discovery and caching
-
-Scene-wide Unity searches are treated as recovery/discovery operations rather than normal polling:
-
-- a resolved H-scene controller is reused while its Unity component remains alive and active;
-- resolved `ChaControl`, mouth, and head references are cached after H-scene warm-up;
-- `HandCtrl`, `HFlag`, and `HSceneProc` are discovered in one pass and rebound only when the cached action context changes;
-- finish Animator lookup never falls back to a per-frame scene-wide `ChaControl` scan;
-- a stable gameplay camera is retained without repeatedly enumerating `Camera.allCameras`; a full camera scan is triggered by camera invalidation or a changed eligible `MainCamera`;
-- optional-plugin type lookup caches both found and missing types, with missing-type cache invalidation on later assembly loads;
-- CyuNoVR configuration discovery is performed once and the resolved configuration entry is reused;
-- the proximity calculator reuses one frame-sample object instead of allocating a new diagnostics object every update;
-- diagnostic state objects are constructed only when sample logging or the overlay actually requests them;
-- idle game-state safety reflection is deferred until the spatial entry envelope is satisfied, while an already-observed finish sequence continues to be maintained until it settles.
-
-When `AutoKissEnabled` is off and no manual plugin-owned kiss or active diagnostics require runtime data, scene, proximity, camera, compatibility, and action-bridge polling are skipped. A configured manual debug kiss performs a one-shot H-scene detection when invoked.
-
-`AlwaysKiss` reuses the same controller and game-side bridge but bypasses the spatial entry/exit envelope. It still refreshes the H action context, applies mode filters, respects finish policy, and yields to unsafe/conflicting game actions. Position or camera changes do not stop an AlwaysKiss-owned action solely because spatial data changed.
-
-
-## Dedicated Aibu kiss mode
-
-`UseAibuKissMode` selects an Aibu-specific bridge. In the native KK flow, a mouth click is initialized by `HandCtrl.OnCollision()`: that path sets the private hand state (`action=action`, `ctrl=drag`, `isKiss=true`), switches to the Aibu kiss camera, and calls `AddKiss()`. The earlier `AddKiss()`/`DragStart()`-only bridge did not initialize that private state, so `HAibu` could enter `K_Touch`/`K_Loop` and then immediately leave when it observed `hand.action == none`.
-
-The native mouth action then runs through `HandCtrl.DragAction()`. `DragAction()` calls `FinishDrag()` and `FinishAction()` when the physical left mouse button is no longer held. When `UseAibuKissMode = true`, AutoKiss therefore uses two narrow Harmony gates:
-
-- `HandCtrl.OnCollision()` has only its `Input.GetMouseButtonDown(int)` calls wrapped. During the single AutoKiss start invocation, button 0 is reported as pressed for the exact primary `HandCtrl`; this lets the game execute its own complete mouth-start sequence instead of AutoKiss reconstructing private state manually.
-- `HandCtrl.DragAction()` has only its `Input.GetMouseButton(int)` calls wrapped. While AutoKiss owns an automatic Aibu kiss and `UseAibuKissMode` is enabled, button 0 is reported as held for that same primary `HandCtrl`.
-- `HandCtrl.KissAction()` receives the same held-button wrapper only as a compatibility fallback for game variants; the normal native Aibu mouth path uses `ctrl=drag` and therefore `DragAction()`.
-- every wrapper falls through to the real Unity input state outside its narrowly scoped AutoKiss gate, so ordinary clicks, other Aibu actions, and secondary `HandCtrl` instances remain unmodified.
-- stop, finish takeover, context replacement, disposal, or disabling `UseAibuKissMode` releases the hold gate and lets the game's normal `DragAction()` cleanup run.
-
-`UseAibuKissMode` defaults to `true`. Setting it to `false` bypasses the dedicated native Aibu mouth-entry/hold path and uses the generic `AddKiss` / `DragStart` bridge instead. This remains independent of `AlwaysKiss`, which only controls spatial start/stop ownership.
-
-## Distance model
+### Distance model
 
 Optical distance is the default trigger metric:
 
@@ -143,19 +90,83 @@ Optical distance is the default trigger metric:
 opticalDistance = cameraDepth × tan(currentFov / 2) / tan(referenceFov / 2)
 ```
 
-This lets a camera mod's FOV changes contribute to perceived distance. When `UseWorldDistance` is enabled, entry and continuation use the smaller valid value of world and optical distance.
+This allows FOV changes to affect perceived proximity. When `UseWorldDistance` is enabled, entry and continuation use the smaller valid value of world and optical distance.
 
-## Cross-game strategy
+`AlwaysKiss` bypasses the spatial entry/exit envelope but still refreshes the game-side action context, applies mode filters, respects finish policy, and yields to unsafe or conflicting H actions.
+
+## Game-side kiss execution
+
+### Dedicated Aibu kiss mode
+
+`UseAibuKissMode = true` uses the game's native Aibu mouth-entry and hold flow. AutoKiss Flow invokes `HandCtrl.OnCollision()` with a narrowly scoped replacement for its left-button-down check so the game initializes its own mouth action, private hand state, and dedicated kiss camera. While AutoKiss Flow owns that Aibu kiss, the primary `HandCtrl`'s drag/compatibility kiss path sees button 0 as held.
+
+The Harmony input replacements apply only to the exact AutoKiss-owned invocation/context and fall through to real Unity input otherwise. Stop, finish takeover, context replacement, disposal, or disabling `UseAibuKissMode` releases the hold gate and allows normal game cleanup.
+
+With `UseAibuKissMode = false`, Aibu uses the generic `AddKiss` / `DragStart` bridge instead. This choice is independent of `AlwaysKiss`, which controls spatial ownership rather than the Aibu execution path.
+
+### Finish-action tracking
+
+`HFlag.finish` can remain sticky after a finish request, so it is not treated as the authoritative duration of a finish action. `StandardKissBridge` tracks a finish sequence from finish edges/click values, observed `SetPlay` transitions, animation state, Animator transitions, and Houshi `rePlay` when available.
+
+The selected finish policy can stop the kiss, suppress the finish, keep the kiss while allowing the finish, or choose randomly once per finish sequence.
+
+## H-scene flow automation
+
+`HSceneFlowController` owns one-shot H-scene start/transition policy. It waits until `HSceneProc`, `HFlag`, the created female, current animation, and the full/current-use animation lists are ready. Retryable startup absence is retried briefly; permanent incompatibility falls back according to the configured policy.
+
+A concrete H position is the primary request. The configured H location is a preference and may be replaced by the nearest H point that can run the requested animation.
+
+### H-point selection
+
+`HSceneLocationBridge` uses target-specific H-point sources:
+
+- **KKS**: live `HSceneProc.closeHpointData` produced by the game's `GetCloseCategory` flow;
+- **KK**: vanilla H-point prefab discovery.
+
+`InitialHLocationCategory` resolves a semantic HPointMove category such as Laying/Standing/Wall. `InitialHLocationNumber` is the zero-based ordinal within the physical points that belong to that category, preserving native list order. Direct movement uses `HSceneProc.ChangeCategory(HPointData, category)`.
+
+### Position transitions and clothing
+
+`HSceneTransitionBridge` caches the full animation catalog (`lstAnimInfo`) and the current-H-point usable list (`lstUseAnimInfo`). Before a concrete initial or delayed Sonyu position is requested, AutoKiss Flow prepares a compatible H point when necessary. KKS can additionally fall back to the game's native `MovePointByChangeAnim` relocation path.
+
+`HSceneAppearanceBridge` applies clothing only to the primary H-scene female after the actual `ChaControl` and its supported clothing-state table are available. Unsupported requested states are normalized to the nearest supported state at or above the request, or to the highest supported state when no higher state exists; empty slots are skipped.
+
+The delayed Aibu → Sonyu transition reuses the same compatible-point and exact-position policy.
+
+## Settings UI input ownership
+
+BepInEx Configuration Manager and the game's own `Config` scene have priority over AutoKiss. `InputUiGate` detects these UIs without recurring scene-wide scans. Entering either one releases a plugin-owned kiss and suppresses new acquisition/resume; a short `0.25 s` grace covers the UI transition back to gameplay.
+
+The in-game AutoKiss Flow panel has different semantics. On Free H and non-VR H scenes it consumes IMGUI pointer events and uses a best-effort `Input.ResetInputAxes()` on mouse-down to reduce click-through, but merely opening, hovering, or operating the panel during H does not release or suppress AutoKiss. H-scene flow automation may pause while its own settings are being edited.
+
+During H, the collapsed top-right icon is transparent until hovered and remains visible while expanded. Shortcut capture temporarily owns keyboard input so an assigned key does not also fire an existing AutoKiss shortcut in the same frame.
+
+## Runtime discovery and caching
+
+Scene-wide Unity searches are recovery/discovery operations rather than normal polling:
+
+- H-scene controller, `ChaControl`, mouth/head, `HandCtrl`, `HFlag`, and `HSceneProc` references are cached and rebound only when invalidated;
+- a valid gameplay camera is retained instead of repeatedly enumerating all cameras;
+- optional-plugin type lookup caches found and missing types, with missing entries invalidated when later assemblies load;
+- compatibility configuration entries are discovered once and reused;
+- proximity samples and diagnostic state are allocated only when needed;
+- expensive safety reflection is deferred until required by the current state.
+
+When `AutoKissEnabled` is off and no manual/debug action requires runtime data, normal scene, proximity, camera, compatibility, and action-bridge polling are skipped. H-scene flow automation remains independent and can still run when its own features are enabled.
+
+## Cross-game and compatibility strategy
 
 - KK target framework: .NET Framework 3.5
 - KKS target framework: .NET Framework 4.6
-- Compile-time constants: `KK` or `KKS`
-- Game and optional-plugin APIs: reflection
+- compile-time constants: `KK` or `KKS`
+- game and optional-plugin APIs: reflection
 - Harmony API differences: `HarmonyPatchCompat`
 
-## Public boundaries
+Optional integrations are runtime-only; see [COMPATIBILITY.md](COMPATIBILITY.md).
 
-AutoKiss does not implement:
+## Deliberate exclusions
+
+AutoKiss Flow does not implement:
 
 - forced French kiss;
 - tongue animation;
@@ -163,19 +174,4 @@ AutoKiss does not implement:
 - saliva rendering;
 - VR support.
 
-These exclusions keep the plugin focused and reduce conflict with specialized H-scene plugins.
-
-### Settings UI input ownership
-
-`InputUiGate` gives both BepInEx Configuration Manager and the game's own `Config` scene priority over AutoKiss. Configuration Manager remains an optional reflection-only integration whose instance and `DisplayingWindow` property are cached. The game settings UI is detected cheaply through Unity `SceneManager` using the standard `Config` scene name. Entering either UI releases a plugin-owned kiss and suppresses new acquisition/resume; a `0.25 s` release grace bridges Configuration Manager → game Config and Config → H-scene transitions. This avoids recurring scene-wide object scans and prevents dedicated Aibu mouth startup from fighting either UI for `GameCursor`, cursor lock, or keyboard input.
-## H-scene flow automation
-
-`HSceneFlowController` owns one-shot H-scene progression policy. It captures the initial resolved H mode, pauses the Aibu delay while settings UI owns input, cancels the delayed transition if the user leaves Aibu, and suppresses new automatic kiss acquisition briefly while a Sonyu change settles.
-
-`HSceneTransitionBridge` caches the active `HSceneProc`, `HFlag`, usable animation lists, and the game's animation-change entry points. Concrete selector choices resolve by the selected Sonyu animation ID from the already-filtered `lstUseAnimInfo[2]` list, so game availability/release restrictions remain authoritative. The special `Missionary / 正常位 (Auto)` choice resolves by the live animation name instead of assuming that KK and KKS assign the same numeric ID; `First Available` selects the first currently usable Sonyu entry. `HSceneFlowPatchGate` retains KK's known `appointAction = 4` startup shortcut only on KK. KKS deliberately avoids that numeric assumption and queues the selected live Sonyu candidate after H initialization through the same `selectAnimationListInfo` state consumed by the vanilla H-scene controller.
-
-`SonyuPositionCatalog` uses game-specific catalog loaders. KK reads the tab-separated `AnimationInfo_02` text data. KKS reads `AnimationInfoData` assets from the `h/list/` bundles, applying `AssetBundleCheck.IsFile` and `HFlag.BundleCheck` before loading them, matching the KKS animation-data model used by established modding utilities. The catalog is supplemented from `HSceneProc.lstAnimInfo[2]` / `lstUseAnimInfo[2]` when a scene is available, persisted as an ID/name cache in the BepInEx config directory for future launches, and never scanned per frame. The current `lstUseAnimInfo[2]` IDs are tracked separately as transient H-point availability metadata so the selector can distinguish installed positions from positions usable at the current location. `SonyuPositionSelector` keeps concrete selections as integer IDs plus two negative AutoKiss-only sentinel values and presents the discovered names through Configuration Manager's optional `CustomDrawer` hook.
-
-The flow layer does not change `HFlag.mode` directly and does not construct H animation state itself. Before a timed transition, `AutoKissSession` releases any plugin-owned kiss, then lets the vanilla H-scene controller perform animation, camera, HandCtrl, IK, and position cleanup/reinitialization.
-
-H-scene flow remains independent from `AutoKissEnabled`. When only flow automation is active, the session performs H-controller detection but intentionally skips camera and female-mouth discovery to preserve the no-periodic-scan performance rules introduced in v0.1.2.
+These exclusions keep kiss automation ownership narrow and reduce conflicts with specialized H-scene plugins.

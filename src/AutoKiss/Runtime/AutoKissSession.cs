@@ -20,6 +20,8 @@ namespace AutoKiss
         private readonly ProximityCalculator _proximityCalculator;
         private readonly InputUiGate _inputUiGate;
         private readonly HSceneFlowController _hSceneFlow;
+        private readonly HSceneFlowOverlay _hSceneFlowOverlay;
+        private readonly PreHSettingsPanel _preHSettingsPanel;
         private readonly CompatibilityManager _compatibility;
         private readonly ProximityKissController _kissController;
         private readonly VisualEnhancementDriver _visualDriver;
@@ -44,6 +46,7 @@ namespace AutoKiss
         private string _lastTargetIdentity = "";
         private bool _overlayVisible;
         private bool _inputUiWasBlocking;
+        private bool _externalInputUiWasBlocking;
         private bool _disposed;
 
         internal AutoKissSession(PluginConfig config, ManualLogSource log)
@@ -56,6 +59,8 @@ namespace AutoKiss
             _proximityCalculator = new ProximityCalculator();
             _inputUiGate = new InputUiGate();
             _hSceneFlow = new HSceneFlowController(config, log);
+            _hSceneFlowOverlay = new HSceneFlowOverlay(config);
+            _preHSettingsPanel = new PreHSettingsPanel(config, log);
             _compatibility = new CompatibilityManager(config, log);
             _kissController = new ProximityKissController(config, log, _compatibility);
             _visualDriver = new VisualEnhancementDriver(config, log);
@@ -90,7 +95,20 @@ namespace AutoKiss
             // or the game's own Config scene releases an AutoKiss-owned action, then suppresses new
             // acquisition until the UI closes and a short transition grace has elapsed.
             string inputUiReason;
-            bool inputUiBlocked = _inputUiGate.IsBlocked(deltaTime, out inputUiReason);
+            bool externalInputUiBlocked = _inputUiGate.IsBlocked(deltaTime, out inputUiReason);
+            _externalInputUiWasBlocking = externalInputUiBlocked;
+
+            bool inGamePanelOwnsPointer = _preHSettingsPanel.IsPointerBlocking;
+            if (inGamePanelOwnsPointer)
+            {
+                // Keep clicks intended for the in-game panel away from the game's own controls,
+                // but do not treat this lightweight overlay like Configuration Manager. In
+                // particular, opening or interacting with it during H must not release an active
+                // AutoKiss action or disable the synthetic Aibu hold path.
+                _preHSettingsPanel.SuppressUnderlyingLegacyClick();
+            }
+
+            bool inputUiBlocked = externalInputUiBlocked;
             if (inputUiBlocked && !_inputUiWasBlocking && _kissController.ActionActive)
             {
                 _kissController.ForceStop("settings UI took input priority: " + inputUiReason);
@@ -150,12 +168,16 @@ namespace AutoKiss
                 return;
             }
 
-            // H-scene flow automation is independent from kiss enablement. If a transition is due,
-            // release plugin-owned Aibu input first, then queue the vanilla Sonyu position change.
+            // H-scene flow automation is independent from kiss enablement. Requests wait until the
+            // actual H-scene runtime is ready; any plugin-owned kiss is released before the game
+            // receives a location/position change request.
             string flowRequestReason;
-            bool flowRequested = _hSceneFlow.Tick(
-                true, false, inputUiBlocked, deltaTime, out flowRequestReason);
-            if (flowRequested)
+            // Flow automation may pause while the user is editing its settings, but that pause is
+            // intentionally separate from AutoKiss input suppression above.
+            bool flowInputUiBlocked = externalInputUiBlocked || inGamePanelOwnsPointer;
+            HSceneFlowRequestKind flowRequest = _hSceneFlow.Tick(
+                true, false, flowInputUiBlocked, deltaTime, out flowRequestReason);
+            if (flowRequest != HSceneFlowRequestKind.None)
             {
                 if (_kissController.ActionActive)
                 {
@@ -163,10 +185,10 @@ namespace AutoKiss
                 }
 
                 string flowResult;
-                if (_hSceneFlow.TryTransitionToSonyu(flowRequestReason, out flowResult))
+                if (_hSceneFlow.ExecuteRequest(flowRequest, flowRequestReason, out flowResult))
                 {
-                    // Force prompt validation of target/camera/HandCtrl context after the game's
-                    // animation change instead of waiting for stale scan timers.
+                    // Force prompt validation after the game's location/animation change instead
+                    // of waiting for stale scan timers.
                     _sceneScanTimer = 0f;
                     _cameraScanTimer = 0f;
                     _femaleResolver.Invalidate();
@@ -179,7 +201,7 @@ namespace AutoKiss
                 inputUiBlocked || flowSuppressesKiss,
                 inputUiBlocked
                     ? inputUiReason + "; automatic kiss start deferred"
-                    : (flowSuppressesKiss ? "H-scene Sonyu transition is settling" : ""));
+                    : (flowSuppressesKiss ? "H-scene flow transition is settling" : ""));
 
             // When only H-scene flow automation is enabled, stop here. This preserves the v0.1.2
             // performance rule: do not resolve cameras/female targets unless kiss or diagnostics
@@ -270,12 +292,25 @@ namespace AutoKiss
 
         internal void DrawOverlay()
         {
-            if (_disposed || !_config.Enabled.Value || !_config.DebugMode.Value || !_overlayVisible)
+            if (_disposed || !_config.Enabled.Value)
             {
                 return;
             }
 
-            _overlay.Draw(CreateState());
+            // The in-game settings panel edits the same ConfigEntry values as Configuration Manager.
+            // Hide it while another settings UI owns input so the two windows never compete.
+            if (!_externalInputUiWasBlocking)
+            {
+                _preHSettingsPanel.Draw();
+            }
+
+            // Flow feedback is user-facing and independent from Debug Mode.
+            _hSceneFlowOverlay.Draw(_hSceneFlow);
+
+            if (_config.DebugMode.Value && _overlayVisible)
+            {
+                _overlay.Draw(CreateState());
+            }
         }
 
         public void Dispose()
@@ -289,6 +324,7 @@ namespace AutoKiss
             _config.DebugMode.SettingChanged -= OnDebugSettingsChanged;
             _config.Overlay.SettingChanged -= OnDebugSettingsChanged;
             _visualDriver.Dispose();
+            _preHSettingsPanel.Dispose();
             _hSceneFlow.Dispose();
             _kissController.Dispose();
             _overlay.Dispose();
@@ -304,6 +340,13 @@ namespace AutoKiss
 
         private void HandleHotkeys()
         {
+            // Shortcut capture inside the in-game settings panel owns keyboard input for this frame.
+            // This prevents the newly pressed key from also triggering an existing runtime shortcut.
+            if (_preHSettingsPanel.IsCapturingShortcut)
+            {
+                return;
+            }
+
             if (_config.DebugMode.Value && _config.ToggleOverlayKey.Value.IsDown())
             {
                 _overlayVisible = !_overlayVisible;

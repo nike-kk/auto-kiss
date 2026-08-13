@@ -1,4 +1,4 @@
-# Release Procedure
+﻿# Release Procedure
 
 ## Prerequisites
 
@@ -14,6 +14,7 @@ Before building a release:
 - confirm the version declarations and release filenames are correct;
 - confirm README files describe the current behavior;
 - confirm no developer-specific absolute paths are present;
+- keep Release builds free of PDB/debug path metadata; `AutoKiss.csproj` disables it and `build.ps1` rejects DLLs that still contain the source root, reference root, or `USERPROFILE`;
 - confirm KK and KKS source files are both included by `AutoKiss.csproj`;
 - confirm `LICENSE` contains the intended license text.
 
@@ -34,16 +35,16 @@ If the reference roots are not in the default local location, pass `-KKGameRoot`
 ## 3. Expected artifacts
 
 ```text
-dist/AutoKiss_v0.4.0_KK.zip
-dist/AutoKiss_v0.4.0_KKS.zip
+dist/AutoKissFlow_v0.5.0_KK.zip
+dist/AutoKissFlow_v0.5.0_KKS.zip
 dist/SHA256SUMS.txt
 ```
 
 Each archive contains:
 
 ```text
-BepInEx/plugins/AutoKiss/
-├─ KK_AutoKiss.dll or KKS_AutoKiss.dll
+BepInEx/plugins/AutoKissFlow/
+├─ KK_AutoKissFlow.dll or KKS_AutoKissFlow.dll
 ├─ README.md
 ├─ README.ja.md
 ├─ README.zh-CN.md
@@ -55,7 +56,7 @@ BepInEx/plugins/AutoKiss/
 - Test the KK archive against the KK checklist in `docs/TESTING.md`.
 - Test the KKS archive against the KKS checklist.
 - Confirm that each target creates the correct configuration filename.
-- Confirm that no developer-specific path appears in logs or package contents.
+- Confirm that no developer-specific path appears in logs or package contents. The Release build performs an automatic binary path-leak check before packaging.
 
 ## 5. Publish
 

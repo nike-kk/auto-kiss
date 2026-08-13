@@ -1,4 +1,4 @@
-# Builds the KK and KKS AutoKiss release archives and writes SHA-256 checksums.
+﻿# Builds the KK and KKS AutoKiss Flow release archives and writes SHA-256 checksums.
 
 [CmdletBinding()]
 param(
@@ -36,8 +36,8 @@ if ([String]::IsNullOrWhiteSpace($KKSGameRoot)) {
 & $buildScript -Target KKS -GameRoot $KKSGameRoot -Configuration $Configuration -MSBuild $MSBuild
 
 $releaseFiles = @(
-    (Join-Path $root 'dist\AutoKiss_v0.4.0_KK.zip'),
-    (Join-Path $root 'dist\AutoKiss_v0.4.0_KKS.zip')
+    (Join-Path $root 'dist\AutoKissFlow_v0.5.0_KK.zip'),
+    (Join-Path $root 'dist\AutoKissFlow_v0.5.0_KKS.zip')
 )
 
 # Generate checksums only after both release archives exist.

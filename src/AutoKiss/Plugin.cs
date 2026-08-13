@@ -1,4 +1,4 @@
-﻿// AutoKiss source file: Plugin.cs
+// AutoKiss source file: Plugin.cs
 // Purpose: Defines the BepInEx entry point, public configuration enums, and the complete user-facing configuration surface.
 // Notes: User-visible defaults and setting order are centralized here to keep configuration behavior predictable.
 
@@ -45,6 +45,48 @@ namespace AutoKiss
         DoNotTransition = 1
     }
 
+    // Selects what to do when the configured initial H position is unavailable at the chosen H point.
+    internal enum InitialHPositionFallback
+    {
+        GameDefault = 0,
+        FirstAvailableSameMode = 1
+    }
+
+    // User-facing clothing presets use strings so Configuration Manager can display natural labels
+    // such as "Half 1" without exposing implementation-oriented enum identifiers.
+    internal static class InitialFemaleClothesPresets
+    {
+        internal const string GameDefault = "Game Default";
+        internal const string Dressed = "Dressed";
+        internal const string Half1 = "Half 1";
+        internal const string Half2 = "Half 2";
+        internal const string Undressed = "Undressed";
+        internal const string Custom = "Custom";
+
+        internal static readonly string[] Values =
+        {
+            GameDefault, Dressed, Half1, Half2, Undressed, Custom
+        };
+    }
+
+    // Represents the four game clothing-state values plus an explicit no-override value.
+    internal enum InitialFemaleClothesState
+    {
+        GameDefault = -1,
+        State0 = 0,
+        State1 = 1,
+        State2 = 2,
+        State3 = 3
+    }
+
+    // Selects how the optional Aibu-to-Sonyu countdown is presented on the game screen.
+    internal enum AibuToSonyuCountdownStyle
+    {
+        Seconds = 0,
+        ProgressBar = 1,
+        ProgressBarAndSeconds = 2
+    }
+
     // BepInEx entry point. The component forwards Unity lifecycle events to a single AutoKissSession.
     [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
     public sealed class Plugin : BaseUnityPlugin
@@ -54,8 +96,8 @@ namespace AutoKiss
 #else
         public const string PluginGuid = "com.autokiss.kk";
 #endif
-        public const string PluginName = "AutoKiss";
-        public const string PluginVersion = "0.4.0";
+        public const string PluginName = "AutoKiss Flow";
+        public const string PluginVersion = "0.5.0";
 
         // One session owns all mutable runtime state. Keeping it behind the plugin entry point
         // makes Unity lifecycle cleanup predictable when the plugin or scene is unloaded.
@@ -71,9 +113,9 @@ namespace AutoKiss
             _session = new AutoKissSession(Settings, Logger);
 
 #if KKS
-            Logger.LogInfo("AutoKiss v0.4.0 loaded for Koikatsu Sunshine.");
+            Logger.LogInfo("AutoKiss Flow v0.5.0 loaded for Koikatsu Sunshine.");
 #else
-            Logger.LogInfo("AutoKiss v0.4.0 loaded for Koikatsu.");
+            Logger.LogInfo("AutoKiss Flow v0.5.0 loaded for Koikatsu.");
 #endif
         }
 
@@ -139,11 +181,32 @@ namespace AutoKiss
         internal readonly ConfigEntry<bool> EnableInHoushi;
         internal readonly ConfigEntry<bool> EnableInSonyu;
 
-        internal readonly ConfigEntry<bool> StartHSceneInSonyu;
+        internal readonly ConfigEntry<bool> ShowPreHSettingsPanel;
+        internal readonly ConfigEntry<bool> OverrideInitialHLocation;
+        internal readonly ConfigEntry<string> InitialHLocationCategory;
+        internal readonly ConfigEntry<string> InitialHLocationNumber;
+        internal readonly ConfigEntry<bool> OverrideInitialHPosition;
+        internal readonly ConfigEntry<string> InitialHPosition;
+        internal readonly ConfigEntry<InitialHPositionFallback> InitialHPositionFallback;
+
+        internal readonly ConfigEntry<bool> OverrideInitialFemaleClothes;
+        internal readonly ConfigEntry<string> InitialFemaleClothesPreset;
+        internal readonly ConfigEntry<InitialFemaleClothesState> CustomInitialFemaleTopState;
+        internal readonly ConfigEntry<InitialFemaleClothesState> CustomInitialFemaleBottomState;
+        internal readonly ConfigEntry<InitialFemaleClothesState> CustomInitialFemaleBraState;
+        internal readonly ConfigEntry<InitialFemaleClothesState> CustomInitialFemaleShortsState;
+        internal readonly ConfigEntry<InitialFemaleClothesState> CustomInitialFemaleGlovesState;
+        internal readonly ConfigEntry<InitialFemaleClothesState> CustomInitialFemalePantyhoseState;
+        internal readonly ConfigEntry<InitialFemaleClothesState> CustomInitialFemaleSocksState;
+        internal readonly ConfigEntry<InitialFemaleClothesState> CustomInitialFemaleIndoorShoesState;
+        internal readonly ConfigEntry<InitialFemaleClothesState> CustomInitialFemaleOutdoorShoesState;
+
         internal readonly ConfigEntry<bool> AutoTransitionAibuToSonyu;
         internal readonly ConfigEntry<float> AibuToSonyuDelaySeconds;
         internal readonly ConfigEntry<int> SonyuTargetPosition;
         internal readonly ConfigEntry<SonyuPositionFallback> SonyuPositionFallback;
+        internal readonly ConfigEntry<bool> ShowAibuToSonyuCountdown;
+        internal readonly ConfigEntry<AibuToSonyuCountdownStyle> AibuToSonyuCountdownStyle;
 
         internal readonly ConfigEntry<bool> UseWorldDistance;
         internal readonly ConfigEntry<float> StartDistance;
@@ -211,10 +274,11 @@ namespace AutoKiss
         {
             _log = log;
             SonyuPositionCatalog.InitializeCache(config == null ? null : config.ConfigFilePath, log);
+            HPositionCatalog.InitializeCache(config == null ? null : config.ConfigFilePath, log);
 
             // General switches are evaluated before any scene-specific work.
             Enabled = Bind(config, GeneralSection, "Enabled", true,
-                "Master switch for the plugin. Turning this off immediately releases any kiss action owned by AutoKiss.", 1000);
+                "Master switch for AutoKiss Flow. Turning this off immediately releases any kiss action owned by the plugin.", 1000);
             AutoKissEnabled = Bind(config, GeneralSection, "AutoKissEnabled", true,
                 "Enable automatic kissing while the plugin itself remains loaded. AlwaysKiss changes the spatial policy from proximity-triggered behavior to continuous ownership.", 990);
             AlwaysKiss = Bind(config, GeneralSection, "AlwaysKiss", false,
@@ -232,20 +296,66 @@ namespace AutoKiss
             EnableInSonyu = Bind(config, ModesSection, "EnableInSonyu", true,
                 "Allow automatic kissing in Sonyu modes.", 880);
 
-            // H-scene flow automation is independent from kiss enablement. It changes only the
-            // initial/next H position and then lets the normal AutoKiss state machine react to the
-            // resulting mode.
-            StartHSceneInSonyu = Bind(config, HSceneFlowSection, "StartHSceneInSonyu", false,
-                "Start eligible normal one-to-one H scenes in Sonyu instead of the game's default initial mode. Special, multi-partner, masturbation, lesbian, and peeping contexts are left unchanged.", 860);
+            // H-scene flow automation is independent from kiss enablement. Initial location is a
+            // preference, while a concrete H position can move the scene through the game's normal
+            // ChangeCategory path to the nearest compatible H point. Special/multi-partner contexts
+            // are left unchanged.
+            ShowPreHSettingsPanel = Bind(config, HSceneFlowSection, "ShowPreHSettingsPanel", true,
+                "Show the compact AutoKiss Flow settings panel on the Free H character/map selection screen and make it available from a hover-only icon during non-VR H scenes. The panel edits the same settings as Configuration Manager.", 920);
+            OverrideInitialHLocation = Bind(config, HSceneFlowSection, "OverrideInitialHLocation", false,
+                "Use InitialHLocationCategory and InitialHLocationNumber together as the preferred starting H point in eligible normal one-to-one H scenes. The type selects the HPointMove location category and the two-digit number selects the zero-based point within that category. A concrete InitialHPosition takes priority when the selected location cannot run it.", 900);
+            InitialHLocationCategory = Bind(config, HSceneFlowSection, "InitialHLocationCategory", HPointCategoryCatalog.DefaultUiValue,
+                "Preferred semantic H-point category, such as Laying, Standing, or Wall.", 890, false,
+                new AcceptableValueList<string>(HPointCategoryCatalog.NamedUiValues));
+            InitialHLocationNumber = Bind(config, HSceneFlowSection, "InitialHLocationNumber", HPointCategoryCatalog.DefaultNumberUiValue,
+                "Preferred two-digit HPointMove point number (00-29). The number is the zero-based ordinal among H points in InitialHLocationCategory, following the game's native H-point list order.", 880, false,
+                new AcceptableValueList<string>(HPointCategoryCatalog.NumberUiValues));
+
+            OverrideInitialHPosition = Bind(config, HSceneFlowSection, "OverrideInitialHPosition", false,
+                "Override the game's initial Aibu/Houshi/Sonyu position. Position availability depends on the H point. AutoKiss Flow first tries to move to the nearest compatible H point using the active game's H-point data, then requests the exact position. KKS can additionally fall through to its native MovePointByChangeAnim path. InitialHPositionFallback is used only when the preferred position cannot be resolved/used.", 850);
+            InitialHPosition = Bind(config, HSceneFlowSection, "InitialHPosition", HPositionCatalog.GameDefaultKey,
+                "Initial H position. Configuration Manager discovers Aibu, Houshi, and Sonyu positions from the installed game and stores a stable mode:id key. The selected position takes priority over the preferred InitialHLocationCategory/InitialHLocationNumber pair when they are incompatible.", 840, false, null,
+                delegate(ConfigEntryBase entry) { HPositionSelector.Draw(entry, _log); }, "InitialHPosition");
+            InitialHPositionFallback = Bind(config, HSceneFlowSection, "InitialHPositionFallback", AutoKiss.InitialHPositionFallback.GameDefault,
+                "Used only when the selected initial position cannot be provided by any compatible H point on the current map. Keep the game's position or use the first available position in the selected mode.", 830);
+
+            OverrideInitialFemaleClothes = Bind(config, HSceneFlowSection, "OverrideInitialFemaleClothes", false,
+                "Override the primary female character's initial clothing states for eligible normal one-to-one H scenes. The selected coordinate/card itself is not modified.", 820);
+            InitialFemaleClothesPreset = Bind(config, HSceneFlowSection, "InitialFemaleClothesPreset", InitialFemaleClothesPresets.Dressed,
+                "Choose Game Default, Dressed (all State 0), Half 1 (all State 1), Half 2 (all State 2), Undressed (all State 3), or Custom. If a requested state is unsupported by an item, the next higher supported state is used; if none is higher, the highest supported state is used.", 810, false,
+                new AcceptableValueList<string>(InitialFemaleClothesPresets.Values));
+            CustomInitialFemaleTopState = Bind(config, HSceneFlowSection, "CustomInitialFemaleTopState", AutoKiss.InitialFemaleClothesState.GameDefault,
+                "Used only when InitialFemaleClothesPreset is Custom. Clothing state for Top; GameDefault leaves this slot unchanged.", 800);
+            CustomInitialFemaleBottomState = Bind(config, HSceneFlowSection, "CustomInitialFemaleBottomState", AutoKiss.InitialFemaleClothesState.GameDefault,
+                "Used only when InitialFemaleClothesPreset is Custom. Clothing state for Bottom; GameDefault leaves this slot unchanged.", 790);
+            CustomInitialFemaleBraState = Bind(config, HSceneFlowSection, "CustomInitialFemaleBraState", AutoKiss.InitialFemaleClothesState.GameDefault,
+                "Used only when InitialFemaleClothesPreset is Custom. Clothing state for Bra; GameDefault leaves this slot unchanged.", 780);
+            CustomInitialFemaleShortsState = Bind(config, HSceneFlowSection, "CustomInitialFemaleShortsState", AutoKiss.InitialFemaleClothesState.GameDefault,
+                "Used only when InitialFemaleClothesPreset is Custom. Clothing state for Shorts; GameDefault leaves this slot unchanged.", 770);
+            CustomInitialFemaleGlovesState = Bind(config, HSceneFlowSection, "CustomInitialFemaleGlovesState", AutoKiss.InitialFemaleClothesState.GameDefault,
+                "Used only when InitialFemaleClothesPreset is Custom. Clothing state for Gloves; GameDefault leaves this slot unchanged.", 760);
+            CustomInitialFemalePantyhoseState = Bind(config, HSceneFlowSection, "CustomInitialFemalePantyhoseState", AutoKiss.InitialFemaleClothesState.GameDefault,
+                "Used only when InitialFemaleClothesPreset is Custom. Clothing state for Pantyhose; GameDefault leaves this slot unchanged.", 750);
+            CustomInitialFemaleSocksState = Bind(config, HSceneFlowSection, "CustomInitialFemaleSocksState", AutoKiss.InitialFemaleClothesState.GameDefault,
+                "Used only when InitialFemaleClothesPreset is Custom. Clothing state for Socks; GameDefault leaves this slot unchanged.", 740);
+            CustomInitialFemaleIndoorShoesState = Bind(config, HSceneFlowSection, "CustomInitialFemaleIndoorShoesState", AutoKiss.InitialFemaleClothesState.GameDefault,
+                "Used only when InitialFemaleClothesPreset is Custom. Clothing state for indoor shoes; GameDefault leaves this slot unchanged.", 730);
+            CustomInitialFemaleOutdoorShoesState = Bind(config, HSceneFlowSection, "CustomInitialFemaleOutdoorShoesState", AutoKiss.InitialFemaleClothesState.GameDefault,
+                "Used only when InitialFemaleClothesPreset is Custom. Clothing state for outdoor shoes; GameDefault leaves this slot unchanged.", 720);
+
             AutoTransitionAibuToSonyu = Bind(config, HSceneFlowSection, "AutoTransitionAibuToSonyu", false,
-                "When an eligible H scene actually starts in Aibu, change to Sonyu once after the configured delay. Leaving Aibu before the timer expires cancels the transition for that H scene.", 850);
+                "When the final initial H mode is Aibu, change to Sonyu once after the configured delay. Leaving Aibu before the timer expires cancels the transition for that H scene.", 690);
             AibuToSonyuDelaySeconds = Bind(config, HSceneFlowSection, "AibuToSonyuDelaySeconds", 10.0f,
-                "Seconds to remain in the initial Aibu mode before AutoTransitionAibuToSonyu requests Sonyu. The timer pauses while a settings UI has input priority.", 840, false, new AcceptableValueRange<float>(0.0f, 300.0f));
+                "Seconds to remain in the initial Aibu mode before AutoTransitionAibuToSonyu requests Sonyu. The timer pauses while a settings UI has input priority.", 680, false, new AcceptableValueRange<float>(0.0f, 300.0f));
             SonyuTargetPosition = Bind(config, HSceneFlowSection, "SonyuTargetPositionId", SonyuPositionCatalog.MissionaryAutoId,
-                "Preferred Sonyu position for automatic H-scene flow. Use the selector to choose from the installed game's Sonyu catalog. Missionary / 正常位 is resolved by name at runtime so KK and KKS do not depend on the same numeric ID. Concrete positions still obey the current H point's availability restrictions; the selector marks availability while an H scene is active, and SonyuPositionFallback decides what happens when the selection is unavailable.", 830, false, null,
+                "Preferred Sonyu position for the delayed Aibu-to-Sonyu transition. AutoKiss Flow first tries to move to the nearest compatible H point before requesting the exact Sonyu position; KKS can additionally use its native MovePointByChangeAnim path. SonyuPositionFallback remains the final fallback.", 670, false, null,
                 delegate(ConfigEntryBase entry) { SonyuPositionSelector.Draw(entry, _log); }, "SonyuTargetPosition");
             SonyuPositionFallback = Bind(config, HSceneFlowSection, "SonyuPositionFallback", AutoKiss.SonyuPositionFallback.FirstAvailableSonyu,
-                "Choose whether H-scene flow may use the first available Sonyu position when the preferred position is unavailable.", 820);
+                "Used only when no compatible H point on the current map can provide the preferred Sonyu position. Choose the first available Sonyu position or cancel the transition.", 660);
+            ShowAibuToSonyuCountdown = Bind(config, HSceneFlowSection, "ShowAibuToSonyuCountdown", true,
+                "Show an on-screen countdown while the Aibu-to-Sonyu timer is active. Enabled by default so automatic transitions are visible and predictable.", 650);
+            AibuToSonyuCountdownStyle = Bind(config, HSceneFlowSection, "AibuToSonyuCountdownStyle", AutoKiss.AibuToSonyuCountdownStyle.ProgressBarAndSeconds,
+                "Choose whether the Aibu-to-Sonyu countdown shows seconds, a progress bar, or both.", 640);
 
             // Distance settings define the physical/optical envelope. Optical distance is the
             // default because camera mods commonly change FOV without moving the Camera transform.
@@ -347,17 +457,19 @@ namespace AutoKiss
                 new KeyboardShortcut(KeyCode.K), "Toggle AlwaysKiss. Turning it off also releases the current AutoKiss-owned kiss so normal H-scene controls can recover.", 50);
             ToggleAibuKissModeKey = Bind(config, ShortcutsSection, "ToggleAibuKissModeKey",
                 new KeyboardShortcut(KeyCode.None), "Toggle use of the game's dedicated Aibu kiss mode. Not assigned by default.", 40);
-            ToggleOverlayKey = Bind(config, ShortcutsSection, "ToggleOverlayKey",
-                new KeyboardShortcut(KeyCode.None), "Toggle the diagnostic overlay. Available only in Debug Mode.", 30, true);
-            CycleTargetKey = Bind(config, ShortcutsSection, "CycleTargetKey",
-                new KeyboardShortcut(KeyCode.None), "Cycle the selected female target when more than one is present. Available only in Debug Mode.", 20, true);
-            ManualKissKey = Bind(config, ShortcutsSection, "ManualKissKey",
-                new KeyboardShortcut(KeyCode.None), "Manually start or stop the kiss engine for testing. Available only in Debug Mode.", 10, true);
+            // Debug-only shortcuts live with the other diagnostic settings so section 10 never
+            // changes shape when Debug Mode is toggled.
+            ToggleOverlayKey = Bind(config, DebugSection, "ToggleOverlayKey",
+                new KeyboardShortcut(KeyCode.None), "Toggle the diagnostic overlay. Available only in Debug Mode.", 130, true);
+            CycleTargetKey = Bind(config, DebugSection, "CycleTargetKey",
+                new KeyboardShortcut(KeyCode.None), "Cycle the selected female target when more than one is present. Available only in Debug Mode.", 120, true);
+            ManualKissKey = Bind(config, DebugSection, "ManualKissKey",
+                new KeyboardShortcut(KeyCode.None), "Manually start or stop the kiss engine for testing. Available only in Debug Mode.", 110, true);
 
             // Debug entries are hidden from Configuration Manager unless DebugMode is enabled.
-            Overlay = Bind(config, DebugSection, "Overlay", false,
+            Overlay = Bind(config, DebugSection, "Overlay", true,
                 "Show the diagnostic overlay. Debug Mode must also be enabled.", 100, true);
-            LogSamples = Bind(config, DebugSection, "LogSamples", false,
+            LogSamples = Bind(config, DebugSection, "LogSamples", true,
                 "Write periodic diagnostic summaries to the BepInEx log.", 90, true);
             LogIntervalSeconds = Bind(config, DebugSection, "LogIntervalSeconds", 1.0f,
                 "Interval for periodic diagnostic log entries.", 80, true, new AcceptableValueRange<float>(0.1f, 60.0f));
@@ -424,7 +536,7 @@ namespace AutoKiss
             TryRefreshConfigurationManager();
             if (_log != null)
             {
-                _log.LogInfo("AutoKiss Debug Mode: " + (visible ? "enabled" : "disabled") +
+                _log.LogInfo("AutoKiss Flow Debug Mode: " + (visible ? "enabled" : "disabled") +
                     ". Reopen Configuration Manager if diagnostic entries do not refresh immediately.");
             }
         }

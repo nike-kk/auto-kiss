@@ -1,4 +1,4 @@
-@rem Interactive AutoKiss wrapper for build-all.ps1.
+@rem Interactive AutoKiss Flow wrapper for build-all.ps1.
 @echo off
 setlocal EnableExtensions
 

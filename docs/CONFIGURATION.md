@@ -1,4 +1,4 @@
-﻿# Configuration Reference
+# Configuration Reference
 
 Configuration files:
 
@@ -6,8 +6,6 @@ Configuration files:
 KK:  BepInEx/config/com.autokiss.kk.cfg
 KKS: BepInEx/config/com.autokiss.kks.cfg
 ```
-
-The section numbering is finalized as `01` through `11`, with H-scene flow at `03` and finish-action policy immediately after it at `04`. Earlier v0.4.0 test builds used different section names; those old section entries are not migrated.
 
 ## 01 - General
 
@@ -37,34 +35,59 @@ Aibu is disabled by default because `UseAibuKissMode = true` together with `Alwa
 
 | Setting | Default | Description |
 | --- | ---: | --- |
-| `StartHSceneInSonyu` | `false` | Starts eligible normal one-to-one H scenes in Sonyu instead of the game-selected initial mode. |
-| `AutoTransitionAibuToSonyu` | `false` | If an eligible H scene actually starts in Aibu, requests one Sonyu transition after the configured delay. |
-| `AibuToSonyuDelaySeconds` | `10.0` | Delay before the one-shot initial Aibu → Sonyu transition. The timer pauses while settings UI owns input. |
-| `SonyuTargetPosition` | `Missionary / 正常位 (Auto)` | Selects the preferred Sonyu position. Configuration Manager discovers the installed game catalog and shows concrete entries with `[ID n]`. The auto missionary choice is resolved by name at runtime rather than assuming that KK and KKS share one ID. |
-| `SonyuPositionFallback` | `FirstAvailableSonyu` | Uses the first available Sonyu position when the preferred candidate is unavailable. `DoNotTransition` cancels instead. |
+| `OverrideInitialHLocation` | `false` | Uses `InitialHLocationCategory` and `InitialHLocationNumber` together to choose the preferred starting H point. A concrete H-position request takes priority if incompatible. |
+| `InitialHLocationCategory` | `Standing` | Preferred semantic H-point category, such as Laying, Standing, or Wall. |
+| `InitialHLocationNumber` | `00` | Preferred two-digit HPointMove point number, selectable from `00` through `29`. It is the zero-based ordinal among physical H points in `InitialHLocationCategory`, using the game's native point-list order. |
+| `ShowPreHSettingsPanel` | `true` | Shows the compact AutoKiss Flow settings panel on the Free H character/map selection screen and makes it available during non-VR H scenes from a hover-only top-right icon. |
+| `OverrideInitialHPosition` | `false` | Selects a concrete initial Aibu/Houshi/Sonyu position. AutoKiss Flow first searches the active H-point data for the nearest compatible point; KKS retains native `MovePointByChangeAnim` as an additional fallback path. |
+| `InitialHPosition` | `Game Default` | Dynamic selector over installed Aibu, Houshi, and Sonyu positions. Concrete values are stored as stable `mode:id` keys. |
+| `InitialHPositionFallback` | `GameDefault` | Used only if no compatible H point on the current map can provide the selected position. |
+| `OverrideInitialFemaleClothes` | `false` | Overrides the primary female character's initial clothing state without modifying the character card/coordinate. |
+| `InitialFemaleClothesPreset` | `Dressed` | `Game Default`, `Dressed` (State 0), `Half 1` (State 1), `Half 2` (State 2), `Undressed` (State 3), or `Custom`. |
+| `CustomInitialFemaleTopState` | `GameDefault` | Used only when the preset is `Custom`. |
+| `CustomInitialFemaleBottomState` | `GameDefault` | Used only when the preset is `Custom`. |
+| `CustomInitialFemaleBraState` | `GameDefault` | Used only when the preset is `Custom`. |
+| `CustomInitialFemaleShortsState` | `GameDefault` | Used only when the preset is `Custom`. |
+| `CustomInitialFemaleGlovesState` | `GameDefault` | Used only when the preset is `Custom`. |
+| `CustomInitialFemalePantyhoseState` | `GameDefault` | Used only when the preset is `Custom`. |
+| `CustomInitialFemaleSocksState` | `GameDefault` | Used only when the preset is `Custom`. |
+| `CustomInitialFemaleIndoorShoesState` | `GameDefault` | Used only when the preset is `Custom`. |
+| `CustomInitialFemaleOutdoorShoesState` | `GameDefault` | Used only when the preset is `Custom`. |
+| `AutoTransitionAibuToSonyu` | `false` | If the final initial mode is Aibu, requests one Sonyu transition after the configured delay. |
+| `AibuToSonyuDelaySeconds` | `10.0` | Delay before the one-shot Aibu → Sonyu transition. The timer pauses while settings UI owns input. |
+| `SonyuTargetPositionId` | `Missionary / 正常位 (Auto)` | Preferred Sonyu position (`SonyuTargetPosition` in Configuration Manager). KKS can use native animation-driven point relocation; KK uses explicit compatible-point movement. |
+| `SonyuPositionFallback` | `FirstAvailableSonyu` | Used only when no compatible H point on the current map can provide the preferred Sonyu position. |
+| `ShowAibuToSonyuCountdown` | `true` | Shows user-facing countdown feedback while the Aibu → Sonyu timer is active. |
+| `AibuToSonyuCountdownStyle` | `ProgressBarAndSeconds` | Displays `Seconds`, `ProgressBar`, or `ProgressBarAndSeconds`. |
 
-H-scene flow is independent from `AutoKissEnabled` and from the Aibu/Houshi/Sonyu kiss-enable switches. It changes the game H mode/position; after the vanilla transition settles, the ordinary AutoKiss policy decides whether to kiss in the resulting mode.
+H-scene flow is independent from `AutoKissEnabled` and the Aibu/Houshi/Sonyu kiss-enable switches. For a concrete initial H position, **position is the primary request and location is a preference**. AutoKiss Flow prepares the nearest compatible H point before requesting the exact animation. KKS can additionally use the game's native `MovePointByChangeAnim` relocation path. Position fallback settings apply only after the requested position cannot be resolved or used.
 
-`SonyuTargetPosition` is displayed through a dynamic selector. Internally, the concrete position choices use the game's Sonyu animation IDs, while two negative AutoKiss-only values represent `Missionary / 正常位 (Auto)` and `First Available`. The config-file key is `SonyuTargetPositionId`; Configuration Manager displays it as `SonyuTargetPosition`. KK reads the tab-separated `AnimationInfo_02` list, while KKS reads its `AnimationInfoData` assets through the same asset-bundle checks used by the game. H-scene `lstAnimInfo[2]` / `lstUseAnimInfo[2]` data supplements the catalog after a scene is available. The discovered ID/name catalog is cached under the BepInEx config directory so subsequent launches can display saved selections before the first H scene. While an H scene is active, the selector marks positions as currently available or unavailable at that H point; unavailable concrete positions follow `SonyuPositionFallback`. The default missionary choice is matched against the live position name (`正常位` / `Missionary`) so it does not depend on KKS using KK's numeric ID.
+`InitialHLocationCategory` is a semantic HPointMove category such as Laying/Standing/Wall. `InitialHLocationNumber` is not another category ID; it is the zero-based ordinal among physical H points in the selected semantic category, using the game's native point-list order.
 
-`StartHSceneInSonyu` uses the game's normal initial-animation selection hook where it is known to be safe. KK may use its vanilla `appointAction = 4` fast path when the resolved target is Sonyu ID 4. KKS does not assume the same numeric mapping and therefore applies the selected live Sonyu candidate immediately after H initialization through the normal position-change path. Special/multi-partner contexts with no normal one-to-one Sonyu candidate are left unchanged.
+`InitialHPosition` discovers Aibu, Houshi, and Sonyu animations from the installed game and caches their ID/name catalog. On a fresh installation the catalog is unavailable until an H scene has been entered once; Configuration Manager and the in-game panel show that requirement while the catalog is empty. `[+]`/`[-]` markers are transient and reflect availability at the current H point.
 
-`AutoTransitionAibuToSonyu` is armed only when the H scene's initial resolved mode is Aibu. Leaving Aibu before the timer expires cancels the transition for that H scene; returning to Aibu does not restart the timer. If AutoKiss owns a dedicated Aibu kiss when the transition becomes due, that kiss is released before the game receives the Sonyu position-change request.
+Initial clothing uses the game's nine standard slots (Top, Bottom, Bra, Shorts, Gloves, Pantyhose, Socks, indoor shoes, outdoor shoes). Uniform presets request one raw state for all slots. `Custom` enables the `CustomInitialFemale...State` entries. The override is applied to the fully created H-scene `ChaControl`, after `dictStateType` is available. Unsupported requested states are normalized to the smallest supported state greater than or equal to the request, or to the item's highest supported state when no higher state exists. Empty slots are left untouched.
 
-When both flow options are enabled, `StartHSceneInSonyu` takes precedence: an eligible scene that successfully starts in Sonyu never arms the Aibu delay timer.
+`SonyuTargetPositionId` uses the same compatible-point and exact-position policy during delayed Aibu → Sonyu transitions. `SonyuPositionFallback` is used only when the preferred target cannot be used.
+
+The countdown overlay is enabled by default so users can see that an automatic mode change is pending. It reads the controller's actual remaining time. When Configuration Manager or the game's Config scene has input priority, the timer and overlay pause together and display `PAUSED`.
 
 ## 04 - Finish actions
+
+| Setting | Default | Description |
+| --- | ---: | --- |
+| `FinishDuringAutoKiss` | `AllowFinishAndStopKiss` | Selects how a finish action interacts with an AutoKiss-owned kiss. |
+| `FinishRequestConfirmSeconds` | `1.00` | Maximum time an unconfirmed finish edge remains pending. |
+| `FinishReturnStableSeconds` | `0.20` | Stable post-finish period required before the finish gate is released. |
 
 `FinishDuringAutoKiss` values:
 
 | Value | Behavior |
 | --- | --- |
-| `AllowFinishAndStopKiss` | Stops AutoKiss and allows the finish action. Default. |
+| `AllowFinishAndStopKiss` | Stops AutoKiss and allows the finish action. |
 | `SuppressFinishAndKeepKiss` | Keeps AutoKiss and blocks the finish transition. |
 | `AllowFinishAndKeepKiss` | Keeps AutoKiss active while allowing the finish action. |
 | `RandomPerFinish` | Chooses one of the preceding three policies once per finish sequence. |
-
-`FinishRequestConfirmSeconds` limits how long an unconfirmed finish edge remains pending. `FinishReturnStableSeconds` controls the stable return period before the finish gate is released.
 
 ## 05 - Distance
 
@@ -79,9 +102,23 @@ With `UseWorldDistance = false`, AutoKiss uses optical distance. With it enabled
 
 ## 06 - Detection
 
-This section controls entry hold time, exit grace, cooldown, viewport envelopes, camera depth, angle limits, and continuation across position changes for proximity mode. Spatial settings are ignored while `AlwaysKiss` is active; `CooldownSeconds` is still used after action cleanup/failure to avoid restart loops.
+| Setting | Default | Description |
+| --- | ---: | --- |
+| `MinimumCameraDepth` | `0.08` | Minimum depth in front of the gameplay camera required for the mouth target. |
+| `EnterHoldSeconds` | `0.25` | Time all proximity entry conditions must remain true before a kiss begins. |
+| `ExitGraceSeconds` | `0.15` | Grace period before a failed continuation condition ends a kiss. |
+| `CooldownSeconds` | `0.35` | Cleanup delay after a stop/failure before normal entry detection resumes. |
+| `ContinueAcrossPositionChanges` | `true` | Keeps or immediately restores AutoKiss after a position change when the mouth still satisfies the start envelope. |
+| `ViewportMarginX` | `0.15` | Horizontal fraction excluded from each edge of the entry viewport. |
+| `ViewportMarginY` | `0.08` | Vertical fraction excluded from each edge of the entry viewport. |
+| `ActiveViewportOverscanX` | `0.20` | Horizontal off-screen allowance while a plugin-owned kiss is active. |
+| `ActiveViewportOverscanY` | `0.25` | Vertical off-screen allowance while a plugin-owned kiss is active. |
+| `EnterLookAngle` | `25` | Maximum camera-to-mouth angle at entry, in degrees. |
+| `EnterFaceAngle` | `55` | Maximum front-of-face angle at entry, in degrees. |
+| `ExitLookAngle` | `45` | Camera-to-mouth angle limit while kissing, in degrees. |
+| `ExitFaceAngle` | `85` | Front-of-face angle limit while kissing, in degrees. |
 
-The default configuration requires a stable entry for `0.25` seconds and allows a brief invalid period before ending a kiss.
+These are proximity-mode settings. Spatial entry/exit checks are bypassed while `AlwaysKiss` is active; `CooldownSeconds` still prevents immediate restart loops after cleanup or failure.
 
 ## 07 - Aibu
 
@@ -98,13 +135,25 @@ This setting is independent of `AlwaysKiss`: `AlwaysKiss` controls spatial entry
 
 ## 08 - Gaze and eyes
 
-Controls optional neck target, eye target, blink, and eye-openness adjustments. These settings are effective only when AutoKiss owns gaze according to `GazeProvider`.
+| Setting | Default | Description |
+| --- | ---: | --- |
+| `Enabled` | `true` | Enables AutoKiss neck, gaze, blink, and eye-openness adjustments in this section. |
+| `EnableNeckLook` | `true` | Aims the female neck controller toward a target near the active camera. |
+| `NeckTargetYOffset` | `0.15` | Vertical camera-relative neck-target offset, in metres. |
+| `NeckTargetForwardOffset` | `-0.35` | Camera-forward neck-target offset, in metres. |
+| `EnableEyeLook` | `true` | Aims the female eye controller near the active camera. |
+| `EyeTargetHorizontalRange` | `0.035` | Horizontal eye-target movement range, in metres. |
+| `EyeTargetVerticalRange` | `0.020` | Vertical eye-target movement range, in metres. |
+| `EyeTargetForwardOffset` | `0.0` | Camera-forward eye-target offset, in metres. |
+| `ControlEyeOpenness` | `true` | Disables blinking and caps eye/eyebrow openness while AutoKiss owns gaze. |
+| `EyeOpenness` | `0.35` | Maximum eye/eyebrow openness while kissing, from 0 to 1. |
+| `EngageSeconds` | `0.30` | Blend-in time for gaze/eye controls after a kiss begins. |
 
-AutoKiss stores and restores only values it owns.
+These settings apply only when AutoKiss owns the gaze domain according to `GazeProvider`. AutoKiss stores and restores only values it owns.
 
 ## 09 - Compatibility
 
-### KissEngineProvider
+### `KissEngineProvider`
 
 | Value | Behavior |
 | --- | --- |
@@ -114,7 +163,7 @@ AutoKiss stores and restores only values it owns.
 
 The automatic-kiss policy (proximity or AlwaysKiss), finish policy, mode filters, and position-change logic always remain owned by AutoKiss.
 
-### GazeProvider
+### `GazeProvider`
 
 | Value | Behavior |
 | --- | --- |
@@ -131,24 +180,31 @@ The automatic-kiss policy (proximity or AlwaysKiss), finish policy, mode filters
 | `ToggleAutoKissKey` | Normal configuration; default `Not Set` |
 | `ToggleAlwaysKissKey` | Normal configuration; default `K` |
 | `ToggleAibuKissModeKey` | Normal configuration; default `Not Set` |
-| `ToggleOverlayKey` | Debug Mode only; default `Not Set` |
-| `CycleTargetKey` | Debug Mode only; default `Not Set` |
-| `ManualKissKey` | Debug Mode only; default `Not Set` |
+
+The in-game AutoKiss Flow panel exposes these same three normal shortcuts. Click the shortcut value, then press the desired key while optionally holding Ctrl/Alt/Shift. Esc cancels; Backspace/Delete clears the binding to `Not Set`. **Reset** restores the setting default (`K` for `ToggleAlwaysKissKey`, `Not Set` for the other two).
 
 ## 11 - Debug
 
 The section is hidden unless `DebugMode = true`.
 
-It includes:
-
-- the diagnostic overlay, disabled by default;
-- periodic BepInEx diagnostic logging;
-- internal scan intervals;
-- the virtual player-mouth offset;
-- debug-only shortcuts.
-
-AutoKiss does not write snapshot files.
+| Setting | Default | Description |
+| --- | ---: | --- |
+| `ToggleOverlayKey` | `Not Set` | Toggles the diagnostic overlay. |
+| `CycleTargetKey` | `Not Set` | Cycles the selected female target for diagnostics. |
+| `ManualKissKey` | `Not Set` | Starts/stops the kiss engine manually for testing. |
+| `Overlay` | `true` | Shows the diagnostic overlay while Debug Mode is enabled. |
+| `LogSamples` | `true` | Writes periodic diagnostic summaries to the BepInEx log. |
+| `LogIntervalSeconds` | `1.0` | Diagnostic log interval. |
+| `SceneScanIntervalSeconds` | `0.75` | Interval for validating the cached H-scene context. |
+| `CameraRescanIntervalSeconds` | `0.35` | Interval for checking whether the gameplay camera needs re-resolution. |
+| `ActionBridgeRescanSeconds` | `0.50` | Interval for validating the cached `HandCtrl`/`HFlag` action context. |
+| `CompatibilityScanSeconds` | `0.75` | Interval for reading optional-plugin runtime state. |
+| `PlayerMouthOffsetX` | `0.00` | Virtual player-mouth horizontal camera-relative offset, in metres. |
+| `PlayerMouthOffsetY` | `-0.10` | Virtual player-mouth vertical camera-relative offset, in metres. |
+| `PlayerMouthOffsetZ` | `0.02` | Virtual player-mouth forward camera-relative offset, in metres. |
 
 ### Editing settings during an H scene
 
-BepInEx Configuration Manager and the game's own `Config` scene have input priority over AutoKiss. Entering either settings UI releases a currently AutoKiss-owned kiss, suppresses new automatic starts/resumes, and keeps suppression active for a short `0.25 s` transition grace after the UI closes. This prevents the dedicated Aibu kiss camera and `GameCursor` state from competing with either settings interface during UI transitions.
+BepInEx Configuration Manager and the game's own `Config` scene have input priority over AutoKiss. Entering either settings UI releases a currently AutoKiss-owned kiss, suppresses new automatic starts/resumes, and keeps suppression active for a short `0.25 s` transition grace after the UI closes.
+
+The in-game AutoKiss Flow panel is intentionally different: opening or using it during H does **not** release an active AutoKiss or suppress automatic acquisition. The panel consumes its own pointer input to reduce click-through into the game, while H-scene flow automation may pause when its settings are being edited.

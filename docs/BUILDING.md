@@ -1,6 +1,6 @@
-# Building AutoKiss
+﻿# Building AutoKiss Flow
 
-AutoKiss builds separate DLLs for Koikatsu (KK) and Koikatsu Sunshine (KKS). The two targets use different Unity reference sets and different .NET Framework target versions.
+AutoKiss Flow builds separate DLLs for Koikatsu (KK) and Koikatsu Sunshine (KKS). The two targets use different Unity reference sets and different .NET Framework target versions.
 
 ## Toolchain
 
@@ -86,12 +86,14 @@ Explicit roots can be supplied with `-KKGameRoot` and `-KKSGameRoot`.
 ## Output
 
 ```text
-dist/AutoKiss_v0.4.0_KK.zip
-dist/AutoKiss_v0.4.0_KKS.zip
+dist/AutoKissFlow_v0.5.0_KK.zip
+dist/AutoKissFlow_v0.5.0_KKS.zip
 dist/SHA256SUMS.txt
 ```
 
 Each archive contains the target DLL, the English, Japanese, and Simplified Chinese README files, and the MIT `LICENSE` file.
+
+Release builds disable PDB/debug metadata and `build.ps1` scans the produced DLL for the repository path, reference root, and current `USERPROFILE`. Packaging stops if one of those local absolute paths is still embedded in the binary.
 
 ## Direct MSBuild usage
 
