@@ -16,11 +16,11 @@ namespace AutoKiss
         private static bool _forceKissAction;
         private static bool _continueAibuKiss;
         private static object _continueAibuHandCtrl;
+        private static object _nativeAibuReleaseHandCtrl;
         private static bool _nativeAibuStart;
         private static object _nativeAibuStartHandCtrl;
         private static int _addKissObservedCount;
-        private static int _dragActionMouseButtonReplacementCount;
-        private static int _kissActionMouseButtonReplacementCount;
+        private static int _dragActionHeldInputCount;
         private static int _onCollisionMouseDownReplacementCount;
 
         internal static bool ForceKissAction
@@ -34,14 +34,9 @@ namespace AutoKiss
             get { return _addKissObservedCount; }
         }
 
-        internal static int DragActionMouseButtonReplacementCount
+        internal static int DragActionHeldInputCount
         {
-            get { return _dragActionMouseButtonReplacementCount; }
-        }
-
-        internal static int KissActionMouseButtonReplacementCount
-        {
-            get { return _kissActionMouseButtonReplacementCount; }
+            get { return _dragActionHeldInputCount; }
         }
 
         internal static int OnCollisionMouseDownReplacementCount
@@ -55,7 +50,7 @@ namespace AutoKiss
             _continueAibuKiss = enabled && handCtrl != null;
         }
 
-        internal static bool AibuContinuationActiveFor(object handCtrl)
+        public static bool AibuContinuationActiveFor(object handCtrl)
         {
             return _continueAibuKiss && handCtrl != null &&
                 object.ReferenceEquals(handCtrl, _continueAibuHandCtrl);
@@ -114,46 +109,54 @@ namespace AutoKiss
             }
         }
 
-        // A native Aibu mouth action is created with ctrl=drag, so DragAction is the normal
-        // continuation path. Replace only Input.GetMouseButton(int) inside that method; other game
-        // input remains unchanged. KissAction is patched as a defensive fallback for game variants.
+        // Preserve the native left-button call so later transpilers can still match it.
+        // Compose only its result; never replace another provider's input decision.
         public static IEnumerable<CodeInstruction> DragActionTranspiler(IEnumerable<CodeInstruction> instructions)
         {
-            return ReplaceHeldMouseButtonCalls(instructions, true);
+            return ComposeHeldMouseButtonCalls(instructions, true);
         }
 
         public static IEnumerable<CodeInstruction> KissActionTranspiler(IEnumerable<CodeInstruction> instructions)
         {
-            return ReplaceHeldMouseButtonCalls(instructions, false);
+            return ComposeHeldMouseButtonCalls(instructions, false);
         }
 
-        private static IEnumerable<CodeInstruction> ReplaceHeldMouseButtonCalls(
+        private static IEnumerable<CodeInstruction> ComposeHeldMouseButtonCalls(
             IEnumerable<CodeInstruction> instructions,
             bool dragAction)
         {
-            MethodInfo replacement = typeof(KissPatchGate).GetMethod(
-                "GetMouseButtonForAibuAction",
+            if (dragAction)
+            {
+                _dragActionHeldInputCount = 0;
+            }
+
+            MethodInfo composition = typeof(KissPatchGate).GetMethod(
+                "ComposeAibuHeldInput",
                 BindingFlags.Static | BindingFlags.Public);
+            bool leftButtonArgument = false;
+            int count = 0;
 
             foreach (CodeInstruction instruction in instructions)
             {
                 MethodInfo called = instruction.operand as MethodInfo;
-                if (replacement != null && IsInputButtonMethod(called, "GetMouseButton"))
-                {
-                    yield return new CodeInstruction(OpCodes.Ldarg_0);
-                    instruction.opcode = OpCodes.Call;
-                    instruction.operand = replacement;
-                    if (dragAction)
-                    {
-                        _dragActionMouseButtonReplacementCount++;
-                    }
-                    else
-                    {
-                        _kissActionMouseButtonReplacementCount++;
-                    }
-                }
+                bool compose = composition != null && leftButtonArgument &&
+                    instruction.opcode == OpCodes.Call && instruction.labels.Count == 0 &&
+                    instruction.blocks.Count == 0 && IsInputButtonMethod(called, "GetMouseButton");
+                leftButtonArgument = instruction.opcode == OpCodes.Ldc_I4_0;
 
                 yield return instruction;
+
+                if (compose)
+                {
+                    yield return new CodeInstruction(OpCodes.Ldarg_0);
+                    yield return new CodeInstruction(OpCodes.Call, composition);
+                    count++;
+                }
+            }
+
+            if (dragAction)
+            {
+                _dragActionHeldInputCount = count;
             }
         }
 
@@ -167,14 +170,23 @@ namespace AutoKiss
             return Input.GetMouseButtonDown(button);
         }
 
-        public static bool GetMouseButtonForAibuAction(int button, object handCtrl)
+        internal static void BeginNativeAibuRelease(object handCtrl)
         {
-            if (button == 0 && AibuContinuationActiveFor(handCtrl))
-            {
-                return true;
-            }
+            _nativeAibuReleaseHandCtrl = handCtrl;
+        }
 
-            return Input.GetMouseButton(button);
+        internal static void EndNativeAibuRelease()
+        {
+            _nativeAibuReleaseHandCtrl = null;
+        }
+
+        public static bool ComposeAibuHeldInput(bool held, object handCtrl)
+        {
+            if (handCtrl != null && object.ReferenceEquals(handCtrl, _nativeAibuReleaseHandCtrl))
+            {
+                return Input.GetMouseButton(0);
+            }
+            return held || AibuContinuationActiveFor(handCtrl);
         }
 
         public static void AddKissPostfix()

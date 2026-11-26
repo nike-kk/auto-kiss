@@ -1,11 +1,28 @@
-# Configuration Reference
+# Configuration reference
 
-Configuration files:
+For installation and everyday use, see the [README](../README.md). This reference is optional; all entries have descriptions in Configuration Manager.
 
-```text
-KK:  BepInEx/config/com.autokiss.kk.cfg
-KKS: BepInEx/config/com.autokiss.kks.cfg
-```
+Independent config files:
+
+- AutoKiss: `com.autokiss.kk.standalone.cfg` / `com.autokiss.kks.standalone.cfg`
+- AutoHSetup: `com.autohsetup.kk.cfg` / `com.autohsetup.kks.cfg`
+
+Both can be loaded at once, without shared config. Defaults in this reference apply to new or missing entries; saved values in an existing config take precedence. AutoHSetup starts with defaults on a fresh installation and does not import v0.5.0 settings. When the new AutoKiss config does not exist, retained settings are imported once from the matching v0.5.0 file (`com.autokiss.kk.cfg` or `com.autokiss.kks.cfg`). Existing new files take precedence in their entirety. The importer matches the original section and key, including renamed sections; the old `ShowPreHSettingsPanel` controls both new `OpenPanelOnFreeH` and `ShowPanelIcon`. `TogglePanelKey` is new and uses its default. Removed settings and AutoHSetup settings are not imported. Missing or invalid legacy values use the current defaults (out-of-range values are subject to normal BepInEx validation). An unreadable legacy file is logged and fresh defaults are used. The original file is never written or removed. Review settings after updating. General settings Enabled, OpenPanelOnFreeH, ShowPanelIcon and TogglePanelKey are present in both. DebugMode and debug settings are AutoKiss-only. AutoKissEnabled, AlwaysKiss, UseAibuKissMode and all other kiss-specific settings are AutoKiss-only. Initial setup settings are AutoHSetup-only. Neither product controls independent neck/eye/eyebrow/blink state.
+
+## Section order
+
+Both products display `Enabled` directly above section 01 without a section heading (the cfg entry remains in `01 - General`). Sections are registered in their display order. All four Aibu recovery settings and the two Aibu execution-mode settings below require Configuration Manager Advanced settings; the shortcut also requires Keyboard shortcuts to be shown.
+
+| AutoKiss | AutoHSetup |
+| --- | --- |
+| 01 - General | 01 - General |
+| 02 - Modes | 02 - H scene setup |
+| 03 - Finish actions | 03 - Shortcuts |
+| 04 - Distance | |
+| 05 - Detection | |
+| 06 - Shortcuts | |
+| 07 - Aibu (Advanced) | |
+| 08 - Debug (Advanced) | |
 
 ## 01 - General
 
@@ -14,36 +31,37 @@ KKS: BepInEx/config/com.autokiss.kks.cfg
 | `Enabled` | `true` | Master switch. Disabling it releases plugin-owned state. |
 | `AutoKissEnabled` | `true` | Enables automatic kissing while the plugin remains loaded. |
 | `AlwaysKiss` | `false` | When `AutoKissEnabled` is also enabled, keeps automatic kiss ownership active in enabled H modes and bypasses camera/proximity entry and exit conditions. Aibu dedicated kiss mode is controlled separately by `UseAibuKissMode`. |
-| `UseAibuKissMode` | `true` | Uses the game's dedicated Aibu kiss mode, including its kiss camera and held native mouth action. When disabled, Aibu uses the generic AutoKiss trigger path. |
-| `DebugMode` | `false` | Exposes debug-only settings and tools. |
+| `UseAibuKissMode` | `true` | Uses the game's dedicated Aibu kiss mode, including its kiss camera and held native mouth action. When disabled, Aibu selects the generic AutoKiss trigger path; the generic path operates without entering the dedicated camera. Advanced setting (not in the in-game panel). |
+| `OpenPanelOnFreeH` | `true` | Open the panel when entering Free H; AutoKiss starts gameplay closed, AutoHSetup is unavailable during gameplay. |
+| `ShowPanelIcon` | `true` | Show the panel icon. When disabled, its former hotspot does not receive input. |
+| `DebugMode` | `false` | AutoKiss only: enables diagnostic tools; Advanced settings visibility is independent of DebugMode. |
 
-With `AlwaysKiss = false`, the normal proximity state machine is used. With `AlwaysKiss = true`, camera position, viewport, angle, distance, `EnterHoldSeconds`, `ExitGraceSeconds`, and proximity-based position-change checks no longer control AutoKiss ownership. Mode filters, finish-action policy, provider safety checks, and conflicting H actions still apply. In Aibu, `UseAibuKissMode` separately decides whether AutoKiss enters and maintains the game's dedicated Aibu kiss mode or uses the generic trigger path.
+With `AlwaysKiss = false`, the normal proximity state machine is used. With `AlwaysKiss = true`, camera position, viewport, angle, distance, `EnterHoldSeconds`, `ExitGraceSeconds`, and proximity-based position-change checks no longer control AutoKiss ownership. Mode filters, finish-action policy, game-action safety checks, and conflicting H actions still apply. In Aibu, `UseAibuKissMode` separately decides whether AutoKiss enters and maintains the game's dedicated Aibu kiss mode or uses the generic trigger path.
 
 In multi-partner scenes, `AlwaysKiss` stays on the H scene's primary `hand` / `lstFemale[0]` partner rather than switching the logical target based on camera proximity.
 
-## 02 - Modes
+## 02 - Modes (AutoKiss only)
 
 | Setting | Default |
 | --- | ---: |
-| `EnableInAibu` | `false` |
+| `EnableInAibu` | `true` |
 | `EnableInHoushi` | `false` |
 | `EnableInSonyu` | `true` |
 
-Aibu is disabled by default because `UseAibuKissMode = true` together with `AlwaysKiss = true` can keep the dedicated Aibu kiss camera/input state active continuously. If normal H-scene controls become unavailable, press `F1` to open Configuration Manager or use `ToggleAlwaysKissKey` (`K` by default) to turn `AlwaysKiss` off.
+Aibu is enabled by default. Note that `UseAibuKissMode = true` together with `AlwaysKiss = true` can keep the dedicated Aibu kiss camera/input state active continuously. If normal H-scene controls become unavailable, press `F1` to open Configuration Manager or use `ToggleAlwaysKissKey` (`K` by default) to turn `AlwaysKiss` off.
 
-## 03 - H scene flow
+## 02 - H scene setup (AutoHSetup only)
 
 | Setting | Default | Description |
 | --- | ---: | --- |
-| `OverrideInitialHLocation` | `false` | Uses `InitialHLocationCategory` and `InitialHLocationNumber` together to choose the preferred starting H point. A concrete H-position request takes priority if incompatible. |
-| `InitialHLocationCategory` | `Standing` | Preferred semantic H-point category, such as Laying, Standing, or Wall. |
+| `OverrideInitialHLocation` | `true` | Uses `InitialHLocationCategory` and `InitialHLocationNumber` together to choose the preferred starting H point. A concrete H-position request takes priority if incompatible. |
+| `InitialHLocationCategory` | `Laying` | Preferred semantic H-point category, such as Laying, Standing, or Wall. |
 | `InitialHLocationNumber` | `00` | Preferred two-digit HPointMove point number, selectable from `00` through `29`. It is the zero-based ordinal among physical H points in `InitialHLocationCategory`, using the game's native point-list order. |
-| `ShowPreHSettingsPanel` | `true` | Shows the compact AutoKiss Flow settings panel on the Free H character/map selection screen and makes it available during non-VR H scenes from a hover-only top-right icon. |
-| `OverrideInitialHPosition` | `false` | Selects a concrete initial Aibu/Houshi/Sonyu position. AutoKiss Flow first searches the active H-point data for the nearest compatible point; KKS retains native `MovePointByChangeAnim` as an additional fallback path. |
-| `InitialHPosition` | `Game Default` | Dynamic selector over installed Aibu, Houshi, and Sonyu positions. Concrete values are stored as stable `mode:id` keys. |
+| `OverrideInitialHPosition` | `false` | Selects a concrete initial Aibu/Houshi/Sonyu position. AutoHSetup first searches the active H-point data for the nearest compatible point; KKS retains native `MovePointByChangeAnim` as an additional fallback path. |
+| `InitialHPosition` | `game-default` | Displayed as `Game Default`. Dynamic selector over installed Aibu, Houshi, and Sonyu positions. Concrete values are stored as stable `mode:id` keys. |
 | `InitialHPositionFallback` | `GameDefault` | Used only if no compatible H point on the current map can provide the selected position. |
-| `OverrideInitialFemaleClothes` | `false` | Overrides the primary female character's initial clothing state without modifying the character card/coordinate. |
-| `InitialFemaleClothesPreset` | `Dressed` | `Game Default`, `Dressed` (State 0), `Half 1` (State 1), `Half 2` (State 2), `Undressed` (State 3), or `Custom`. |
+| `OverrideInitialFemaleClothes` | `true` | Overrides the primary female character's initial clothing state without modifying the character card/coordinate. |
+| `InitialFemaleClothesPreset` | `Half 1` | `Game Default`, `Dressed` (State 0), `Half 1` (State 1), `Half 2` (State 2), `Undressed` (State 3), or `Custom`. |
 | `CustomInitialFemaleTopState` | `GameDefault` | Used only when the preset is `Custom`. |
 | `CustomInitialFemaleBottomState` | `GameDefault` | Used only when the preset is `Custom`. |
 | `CustomInitialFemaleBraState` | `GameDefault` | Used only when the preset is `Custom`. |
@@ -53,14 +71,14 @@ Aibu is disabled by default because `UseAibuKissMode = true` together with `Alwa
 | `CustomInitialFemaleSocksState` | `GameDefault` | Used only when the preset is `Custom`. |
 | `CustomInitialFemaleIndoorShoesState` | `GameDefault` | Used only when the preset is `Custom`. |
 | `CustomInitialFemaleOutdoorShoesState` | `GameDefault` | Used only when the preset is `Custom`. |
-| `AutoTransitionAibuToSonyu` | `false` | If the final initial mode is Aibu, requests one Sonyu transition after the configured delay. |
+| `AutoTransitionAibuToSonyu` | `true` | If the final initial mode is Aibu, requests one Sonyu transition after the configured delay. |
 | `AibuToSonyuDelaySeconds` | `10.0` | Delay before the one-shot Aibu → Sonyu transition. The timer pauses while settings UI owns input. |
-| `SonyuTargetPositionId` | `Missionary / 正常位 (Auto)` | Preferred Sonyu position (`SonyuTargetPosition` in Configuration Manager). KKS can use native animation-driven point relocation; KK uses explicit compatible-point movement. |
+| `SonyuTargetPositionId` | `-2` | Displayed as `Missionary / 正常位 (Auto)`. Preferred Sonyu position (`Sonyu (Insert) target position` in Configuration Manager). KKS can use native animation-driven point relocation; KK uses explicit compatible-point movement. |
 | `SonyuPositionFallback` | `FirstAvailableSonyu` | Used only when no compatible H point on the current map can provide the preferred Sonyu position. |
 | `ShowAibuToSonyuCountdown` | `true` | Shows user-facing countdown feedback while the Aibu → Sonyu timer is active. |
 | `AibuToSonyuCountdownStyle` | `ProgressBarAndSeconds` | Displays `Seconds`, `ProgressBar`, or `ProgressBarAndSeconds`. |
 
-H-scene flow is independent from `AutoKissEnabled` and the Aibu/Houshi/Sonyu kiss-enable switches. For a concrete initial H position, **position is the primary request and location is a preference**. AutoKiss Flow prepares the nearest compatible H point before requesting the exact animation. KKS can additionally use the game's native `MovePointByChangeAnim` relocation path. Position fallback settings apply only after the requested position cannot be resolved or used.
+AutoHSetup is independent from AutoKiss. For a concrete initial H position, **position is the primary request and location is a preference**. AutoHSetup prepares the nearest compatible H point before requesting the exact animation. KKS can additionally use the game's native `MovePointByChangeAnim` relocation path. Position fallback settings apply only after the requested position cannot be resolved or used.
 
 `InitialHLocationCategory` is a semantic HPointMove category such as Laying/Standing/Wall. `InitialHLocationNumber` is not another category ID; it is the zero-based ordinal among physical H points in the selected semantic category, using the game's native point-list order.
 
@@ -72,7 +90,7 @@ Initial clothing uses the game's nine standard slots (Top, Bottom, Bra, Shorts, 
 
 The countdown overlay is enabled by default so users can see that an automatic mode change is pending. It reads the controller's actual remaining time. When Configuration Manager or the game's Config scene has input priority, the timer and overlay pause together and display `PAUSED`.
 
-## 04 - Finish actions
+## 03 - Finish actions (AutoKiss only)
 
 | Setting | Default | Description |
 | --- | ---: | --- |
@@ -89,7 +107,7 @@ The countdown overlay is enabled by default so users can see that an automatic m
 | `AllowFinishAndKeepKiss` | Keeps AutoKiss active while allowing the finish action. |
 | `RandomPerFinish` | Chooses one of the preceding three policies once per finish sequence. |
 
-## 05 - Distance
+## 04 - Distance (AutoKiss only)
 
 | Setting | Default | Description |
 | --- | ---: | --- |
@@ -100,7 +118,7 @@ The countdown overlay is enabled by default so users can see that an automatic m
 
 With `UseWorldDistance = false`, AutoKiss uses optical distance. With it enabled, AutoKiss uses the smaller valid value of world and optical distance for entry and continuation.
 
-## 06 - Detection
+## 05 - Detection (AutoKiss only)
 
 | Setting | Default | Description |
 | --- | ---: | --- |
@@ -118,9 +136,22 @@ With `UseWorldDistance = false`, AutoKiss uses optical distance. With it enabled
 | `ExitLookAngle` | `45` | Camera-to-mouth angle limit while kissing, in degrees. |
 | `ExitFaceAngle` | `85` | Front-of-face angle limit while kissing, in degrees. |
 
-These are proximity-mode settings. Spatial entry/exit checks are bypassed while `AlwaysKiss` is active; `CooldownSeconds` still prevents immediate restart loops after cleanup or failure.
+After a dedicated Aibu proximity exit, move outside StartDistance after cleanup before approaching again. This prevents immediate re-entry from a restored camera position. These are proximity-mode settings. Spatial entry/exit checks are bypassed while `AlwaysKiss` is active; `CooldownSeconds` still prevents immediate restart loops after cleanup or failure.
 
-## 07 - Aibu
+## 06 - Shortcuts (AutoKiss) / 03 - Shortcuts (AutoHSetup)
+
+`ToggleAlwaysKissKey` defaults to `K`. All other shortcuts default to `Not Set`.
+
+| Setting | Availability |
+| --- | --- |
+| `ToggleAutoKissKey` | Normal configuration; default `Not Set` |
+| `ToggleAlwaysKissKey` | Normal configuration; default `K` |
+| `ToggleAibuKissModeKey` | Advanced configuration; default `Not Set`; not exposed in the in-game panel |
+| `TogglePanelKey` | Normal configuration; default `Not Set` |
+
+AutoHSetup icon and panel are available at each loaded Free H entry when gameplay shells are absent; AutoHSetup toggle/capture/input blocking are inactive elsewhere. Both icons are on the right (AutoHSetup below AutoKiss), normally at y=98 and y=146 pixels respectively, and are clamped to the screen; windows may overlap but leave the icon column clear. The AutoKiss panel exposes the three normal shortcuts (panel, AutoKiss, AlwaysKiss). The advanced Aibu mode shortcut is configurable only in Configuration Manager. AutoHSetup exposes only TogglePanelKey. The panel key takes priority over other shortcuts when the panel is available. For AutoKiss, at most one eligible shortcut action runs per frame, in this order: panel, debug overlay, AutoKiss toggle, AlwaysKiss toggle, Aibu mode toggle, debug target cycle, debug manual action. This also applies to simultaneous distinct keys within AutoKiss. The two independent plugins do not coordinate shortcut assignments; use distinct keys. External settings UI and its release grace suppress runtime shortcuts and cancel shortcut capture. Use the Close button even when the icon is hidden. If both the icon and shortcut are disabled, reconfigure them in Configuration Manager. Click the shortcut value, then press the desired key while optionally holding Ctrl/Alt/Shift. Esc cancels; Backspace/Delete clears the binding to `Not Set`. **Reset** restores the setting default (`K` for `ToggleAlwaysKissKey`, `Not Set` for the other three).
+
+## 07 - Aibu (AutoKiss only; Advanced settings)
 
 | Setting | Default | Description |
 | --- | ---: | --- |
@@ -129,63 +160,13 @@ These are proximity-mode settings. Spatial entry/exit checks are bypassed while 
 | `BlockExistingMouthAction` | `true` | Prevents AutoKiss from starting over an already-selected mouth action. |
 | `RestoreDelaySeconds` | `0.12` | Delay before restoring the captured Aibu item. |
 
-With `UseAibuKissMode = true` (the default), AutoKiss enters the game's native `HandCtrl.OnCollision()` mouth path so the game initializes `action`, `ctrl=drag`, `isKiss`, and the dedicated Aibu kiss camera exactly as it does for a real mouth click. AutoKiss then reports left button 0 as held only inside that primary HandCtrl's drag action while it owns the kiss. With `UseAibuKissMode = false`, AutoKiss does not enter that dedicated mouth path and instead uses the generic `AddKiss` / `DragStart` trigger used by the other H modes. Other Aibu input and other `HandCtrl` instances remain unmodified.
+With `UseAibuKissMode = true` (the default), AutoKiss enters the game's native `HandCtrl.OnCollision()` mouth path so the game initializes `action`, `ctrl=drag`, `isKiss`, and the dedicated Aibu kiss camera exactly as it does for a real mouth click. AutoKiss then reports left button 0 as held only inside that primary HandCtrl's drag action while it owns the kiss. With `UseAibuKissMode = false`, AutoKiss does not enter that dedicated mouth path and instead uses the generic `AddKiss` / `DragStart` trigger used by the other H modes. On automatic dedicated exit, the same live native drag is released through the game’s own release path if no real left input is held; captured restoration occurs only after native release. Other input and other `HandCtrl` instances remain unmodified. The optional provider start arbitration is limited to the same owned native action.
 
-This setting is independent of `AlwaysKiss`: `AlwaysKiss` controls spatial entry/exit ownership, while `UseAibuKissMode` chooses the Aibu-specific game-side kiss implementation. The recovery path remains conservative and restores only the captured item when the same H-scene context remains valid.
+`UseAibuKissMode` is in `01 - General`, not `07 - Aibu`. `EnableInAibu` in `02 - Modes` independently determines whether automatic acquisition is allowed in Aibu. The four recovery settings in `07 - Aibu` retain their keys and defaults; all four are Advanced settings. This setting is independent of `AlwaysKiss`: `AlwaysKiss` controls spatial entry/exit ownership, while `UseAibuKissMode` chooses the Aibu-specific game-side kiss implementation. The recovery path remains conservative and restores only the captured item when the same H-scene context remains valid.
 
-## 08 - Gaze and eyes
+## 08 - Debug (AutoKiss only)
 
-| Setting | Default | Description |
-| --- | ---: | --- |
-| `Enabled` | `true` | Enables AutoKiss neck, gaze, blink, and eye-openness adjustments in this section. |
-| `EnableNeckLook` | `true` | Aims the female neck controller toward a target near the active camera. |
-| `NeckTargetYOffset` | `0.15` | Vertical camera-relative neck-target offset, in metres. |
-| `NeckTargetForwardOffset` | `-0.35` | Camera-forward neck-target offset, in metres. |
-| `EnableEyeLook` | `true` | Aims the female eye controller near the active camera. |
-| `EyeTargetHorizontalRange` | `0.035` | Horizontal eye-target movement range, in metres. |
-| `EyeTargetVerticalRange` | `0.020` | Vertical eye-target movement range, in metres. |
-| `EyeTargetForwardOffset` | `0.0` | Camera-forward eye-target offset, in metres. |
-| `ControlEyeOpenness` | `true` | Disables blinking and caps eye/eyebrow openness while AutoKiss owns gaze. |
-| `EyeOpenness` | `0.35` | Maximum eye/eyebrow openness while kissing, from 0 to 1. |
-| `EngageSeconds` | `0.30` | Blend-in time for gaze/eye controls after a kiss begins. |
-
-These settings apply only when AutoKiss owns the gaze domain according to `GazeProvider`. AutoKiss stores and restores only values it owns.
-
-## 09 - Compatibility
-
-### `KissEngineProvider`
-
-| Value | Behavior |
-| --- | --- |
-| `Auto` | **Default.** Tries the built-in AutoKiss engine first and permits SensibleH only as a fallback. |
-| `AutoKiss` | Uses the built-in game bridge. |
-| `SensibleH` | Uses SensibleH when operational; otherwise falls back to AutoKiss. |
-
-The automatic-kiss policy (proximity or AlwaysKiss), finish policy, mode filters, and position-change logic always remain owned by AutoKiss.
-
-### `GazeProvider`
-
-| Value | Behavior |
-| --- | --- |
-| `Auto` | **Default.** Yields gaze to operational SensibleH EyeNeck control; otherwise uses AutoKiss. |
-| `AutoKiss` | AutoKiss owns gaze. |
-| `SensibleH` | SensibleH is preferred; AutoKiss is the fallback. |
-
-## 10 - Shortcuts
-
-`ToggleAlwaysKissKey` defaults to `K`. All other shortcuts default to `Not Set`.
-
-| Setting | Availability |
-| --- | --- |
-| `ToggleAutoKissKey` | Normal configuration; default `Not Set` |
-| `ToggleAlwaysKissKey` | Normal configuration; default `K` |
-| `ToggleAibuKissModeKey` | Normal configuration; default `Not Set` |
-
-The in-game AutoKiss Flow panel exposes these same three normal shortcuts. Click the shortcut value, then press the desired key while optionally holding Ctrl/Alt/Shift. Esc cancels; Backspace/Delete clears the binding to `Not Set`. **Reset** restores the setting default (`K` for `ToggleAlwaysKissKey`, `Not Set` for the other two).
-
-## 11 - Debug
-
-The section is hidden unless `DebugMode = true`.
+All entries in this section are Advanced settings, visible in Configuration Manager whenever Advanced settings is enabled, regardless of `DebugMode`. DebugMode still controls execution of diagnostic tools. AutoHSetup has no DebugMode or debug section; it keeps normal operational and failure logs and a fixed 0.75-second scene scan interval.
 
 | Setting | Default | Description |
 | --- | ---: | --- |
@@ -193,7 +174,7 @@ The section is hidden unless `DebugMode = true`.
 | `CycleTargetKey` | `Not Set` | Cycles the selected female target for diagnostics. |
 | `ManualKissKey` | `Not Set` | Starts/stops the kiss engine manually for testing. |
 | `Overlay` | `true` | Shows the diagnostic overlay while Debug Mode is enabled. |
-| `LogSamples` | `true` | Writes periodic diagnostic summaries to the BepInEx log. |
+| `LogSamples` | `true` | Writes diagnostic summaries to the BepInEx log (periodic for AutoKiss). |
 | `LogIntervalSeconds` | `1.0` | Diagnostic log interval. |
 | `SceneScanIntervalSeconds` | `0.75` | Interval for validating the cached H-scene context. |
 | `CameraRescanIntervalSeconds` | `0.35` | Interval for checking whether the gameplay camera needs re-resolution. |
@@ -207,4 +188,8 @@ The section is hidden unless `DebugMode = true`.
 
 BepInEx Configuration Manager and the game's own `Config` scene have input priority over AutoKiss. Entering either settings UI releases a currently AutoKiss-owned kiss, suppresses new automatic starts/resumes, and keeps suppression active for a short `0.25 s` transition grace after the UI closes.
 
-The in-game AutoKiss Flow panel is intentionally different: opening or using it during H does **not** release an active AutoKiss or suppress automatic acquisition. The panel consumes its own pointer input to reduce click-through into the game, while H-scene flow automation may pause when its settings are being edited.
+The in-game AutoKiss panel is intentionally different: opening or using it during H does **not** release an active AutoKiss or suppress automatic acquisition. The panel consumes its own pointer input to reduce click-through into the game. The AutoHSetup panel is available only at the Free H entry screen. During H, its startup automation and countdown pause when external settings UI has input priority.
+
+## Panel labels
+
+AutoKiss exposes `StartDistance` and `EndDistance` in the `Kiss Distance (Camera-to-Mouth)` panel section. The buttons adjust the same values used by Configuration Manager by 0.01 m per click, within their existing configuration ranges (0.01–3.00 m and 0.01–5.00 m). Keep EndDistance above StartDistance. The AutoKiss panel labels `AutoKissEnabled` as `AutoKiss` and `AlwaysKiss` as `Always Kiss`. Both panels use Aibu (Tease), Houshi (Serv), Sonyu (Insert) in user-facing mode labels, without renaming keys, enum values or catalog IDs.

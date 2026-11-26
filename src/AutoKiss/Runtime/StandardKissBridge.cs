@@ -1,5 +1,5 @@
 // AutoKiss source file: StandardKissBridge.cs
-// Purpose: Translates AutoKiss state-machine decisions into game-native kiss actions or the optional SensibleH backend.
+// Purpose: Translates AutoKiss state-machine decisions into game-native kiss actions.
 // Notes: This is the boundary between AutoKiss policy/state and mutable game H-scene objects.
 
 using System;
@@ -12,7 +12,7 @@ using UnityEngine;
 
 namespace AutoKiss
 {
-    // Adapts the AutoKiss state machine to the game native kiss path and optional SensibleH engine.
+    // Adapts the AutoKiss state machine to the game native kiss path.
     internal sealed class StandardKissBridge : IDisposable
     {
         private sealed class CapturedAibuContext
@@ -38,7 +38,6 @@ namespace AutoKiss
 
         private readonly PluginConfig _config;
         private readonly ManualLogSource _log;
-        private readonly CompatibilityManager _compatibility;
         private readonly Harmony _harmony;
 
         private object _handCtrl;
@@ -69,11 +68,12 @@ namespace AutoKiss
         private string _patchedOnCollisionIdentity = "";
         private string _patchedAddKissIdentity = "";
         private bool _disposed;
+        private bool _aibuProviderPatchAttempted;
         private bool _actionActive;
         private bool _actionIsAutomatic;
+        private bool _nativeAibuAction;
         private int _contextRevision;
         private string _lastStatus = "not resolved";
-        private EffectiveKissEngineProvider _activeKissEngineProvider = EffectiveKissEngineProvider.AutoKiss;
         private bool _finishInterruptPending;
         private string _finishInterruptReason = "-";
         private string _lastSuppressedFinish = "-";
@@ -117,11 +117,10 @@ namespace AutoKiss
         private bool _animatorSettled;
         private string _animatorSettleStatus = "unresolved";
 
-        internal StandardKissBridge(PluginConfig config, ManualLogSource log, CompatibilityManager compatibility)
+        internal StandardKissBridge(PluginConfig config, ManualLogSource log)
         {
             _config = config;
             _log = log;
-            _compatibility = compatibility;
             _harmony = new Harmony(Plugin.PluginGuid + ".autokiss");
         }
 
@@ -149,6 +148,16 @@ namespace AutoKiss
         internal bool ActionIsAutomatic
         {
             get { return _actionActive && _actionIsAutomatic; }
+        }
+
+        internal bool NativeAibuActionActive
+        {
+            get { return _actionActive && _actionIsAutomatic && _nativeAibuAction; }
+        }
+
+        internal bool NativeAibuModeEnabled
+        {
+            get { return _config.UseAibuKissMode.Value && IsAibuMode(ModeName); }
         }
 
         // Background bridge work is required only while an owned action, delayed Aibu restore, or
@@ -180,16 +189,6 @@ namespace AutoKiss
         internal string Status
         {
             get { return _lastStatus; }
-        }
-
-        internal CompatibilityState Compatibility
-        {
-            get { return _compatibility == null ? CompatibilityState.Empty : _compatibility.State; }
-        }
-
-        internal string ActiveKissEngineProvider
-        {
-            get { return _activeKissEngineProvider.ToString(); }
         }
 
         internal bool RecoveryPending
@@ -424,7 +423,14 @@ namespace AutoKiss
                 return;
             }
 
-            RestoreAibuContext();
+            try
+            {
+                RestoreAibuContext();
+            }
+            finally
+            {
+                AibuProviderPatch.SetOwner(null);
+            }
         }
 
         // Rebinds HandCtrl, HFlag, optional provider objects, and Harmony targets after scene or
@@ -493,6 +499,7 @@ namespace AutoKiss
                 CancelRecovery("H-scene context changed");
             }
 
+            AibuProviderPatch.SetOwner(null);
             _handCtrl = handCtrl;
             _hFlag = hFlag;
             _hSceneProc = hSceneProc;
@@ -542,10 +549,10 @@ namespace AutoKiss
                 _lastStatus = "ready";
                 _log.LogInfo("AutoKiss action bridge ready: " + identity +
                     " | mode=" + ModeName +
-                    " | kissEngineProvider=" + (_compatibility == null ? "AutoKiss" : _compatibility.State.KissEngineProvider.ToString()) +
                     " | AibuRestart=" + (_animatorRestartMethod == null ? "unresolved" : MethodLabel(_animatorRestartMethod)) +
                     " | AibuNativeStart=" + (IsAibuNativeStartReady ? "ready" : "unresolved") +
-                    " | AibuModePatch=" + (IsAibuContinuationPatchReady ? "ready" : "unresolved"));
+                    " | AibuModePatch=" + (IsAibuContinuationPatchReady ? "ready" : "unresolved") +
+                    " | " + AibuReadinessDetails());
             }
         }
 
@@ -573,14 +580,10 @@ namespace AutoKiss
                 return true;
             }
 
-            CompatibilityState currentCompatibility = _compatibility == null
-                ? CompatibilityState.Empty
-                : _compatibility.State;
             if (_config.UseAibuKissMode.Value && IsAibuMode(ModeName) &&
-                currentCompatibility.KissEngineProvider == EffectiveKissEngineProvider.AutoKiss &&
                 (!IsAibuNativeStartReady || !IsAibuContinuationPatchReady))
             {
-                reason = "dedicated Aibu kiss mode start/hold patch is not available";
+                reason = "dedicated Aibu kiss mode start/hold patch is not available: " + AibuReadinessDetails();
                 return true;
             }
 
@@ -630,8 +633,7 @@ namespace AutoKiss
             return false;
         }
 
-        // Acquires the current kiss engine and starts a plugin-owned kiss. In Auto mode the built-in
-        // bridge is attempted first; SensibleH is used only if that attempt cannot start.
+        // Starts a plugin-owned action through the built-in game bridge.
         internal bool Start(bool automatic, out string reason)
         {
             reason = "";
@@ -663,6 +665,7 @@ namespace AutoKiss
 
             int observedBefore = KissPatchGate.AddKissObservedCount;
             KissPatchGate.ForceKissAction = true;
+            AibuProviderPatch.SetOwner(automatic ? _handCtrl : null);
 
             try
             {
@@ -671,73 +674,38 @@ namespace AutoKiss
                     throw new InvalidOperationException("failed to set HFlag.click=mouth");
                 }
 
-                CompatibilityState compatibility = _compatibility == null
-                    ? CompatibilityState.Empty
-                    : _compatibility.State;
-                _activeKissEngineProvider = compatibility.KissEngineProvider;
-
-                bool sensibleStarted = false;
                 bool nativeAibuStarted = false;
                 string nativeAibuReason = "";
-                try
+                if (IsAibuMode(ModeName) && _config.UseAibuKissMode.Value)
                 {
-                    // The dedicated Aibu kiss mode uses the real HandCtrl mouth-entry path. It
-                    // initializes action=action, ctrl=drag, isKiss, the dedicated kiss camera, and
-                    // the other private state that HFlag.AddKiss()/DragStart() alone do not establish.
-                    // When UseAibuKissMode is disabled, Aibu deliberately uses the same generic
-                    // AddKiss/DragStart trigger path as the other H modes.
-                    if (_activeKissEngineProvider == EffectiveKissEngineProvider.AutoKiss &&
-                        IsAibuMode(ModeName) && _config.UseAibuKissMode.Value)
-                    {
-                        nativeAibuStarted = TryStartNativeAibuKiss(out nativeAibuReason);
-                        if (!nativeAibuStarted && IsAibuNativeStartReady)
-                        {
-                            throw new InvalidOperationException(nativeAibuReason);
-                        }
-                    }
-
+                    AibuProviderPatch.SetNativeOwner(automatic ? _handCtrl : null);
+                    nativeAibuStarted = TryStartNativeAibuKiss(out nativeAibuReason);
                     if (!nativeAibuStarted)
                     {
-                        InvokeNoArgs(_addKissMethod, _hFlag);
+                        AibuProviderPatch.SetNativeOwner(null);
                     }
-                }
-                catch
-                {
-                    // Auto mode is intentionally AutoKiss-first. SensibleH is used only
-                    // when the native engine cannot be invoked and a compatible instance
-                    // is actually operational.
-                    if (!compatibility.AllowSensibleHFallback || !TryStartSensibleHFallback())
+                    if (!nativeAibuStarted && IsAibuNativeStartReady)
                     {
-                        throw;
+                        throw new InvalidOperationException(nativeAibuReason);
                     }
-
-                    _activeKissEngineProvider = EffectiveKissEngineProvider.SensibleH;
-                    sensibleStarted = true;
-                    nativeAibuStarted = false;
                 }
-
+                if (!nativeAibuStarted)
+                {
+                    InvokeNoArgs(_addKissMethod, _hFlag);
+                }
                 bool addKissObserved = KissPatchGate.AddKissObservedCount > observedBefore;
-                if (_activeKissEngineProvider == EffectiveKissEngineProvider.SensibleH && !sensibleStarted)
-                {
-                    sensibleStarted = IsSensibleHKissActive();
-                    if (!sensibleStarted)
-                    {
-                        sensibleStarted = TryStartSensibleHFallback();
-                    }
-                }
 
                 if (!nativeAibuStarted)
                 {
                     InvokeNoArgs(_dragStartMethod, _hFlag);
                 }
 
+                _nativeAibuAction = nativeAibuStarted;
                 _actionActive = true;
                 UpdateAibuContinuationGate();
-                _lastStatus = "kiss action active via " + _activeKissEngineProvider;
+                _lastStatus = "kiss action active";
                 _recoveryStatus = _aibuContext == null ? "not an aibu start" : "captured: " + _aibuContext.Summary;
-                reason = sensibleStarted
-                    ? "SensibleH Cyu provider invoked"
-                    : nativeAibuStarted
+                reason = nativeAibuStarted
                         ? nativeAibuReason
                         : addKissObserved
                             ? "game AddKiss/DragStart bridge invoked"
@@ -750,13 +718,13 @@ namespace AutoKiss
             }
             catch (Exception ex)
             {
+                _actionActive = false;
+                _actionIsAutomatic = false;
+                _nativeAibuAction = false;
                 KissPatchGate.ForceKissAction = false;
                 KissPatchGate.SetAibuContinuation(null, false);
                 ClearOwnedMouthClick();
                 RestoreOriginalClickIfSafe();
-                _actionActive = false;
-                _actionIsAutomatic = false;
-                _activeKissEngineProvider = EffectiveKissEngineProvider.AutoKiss;
                 _aibuContext = null;
                 reason = ex.GetType().Name + ": " + ex.Message;
                 _lastStatus = "start failed: " + reason;
@@ -764,9 +732,16 @@ namespace AutoKiss
                 _log.LogWarning("AutoKiss could not start kiss action: " + reason);
                 return false;
             }
+            finally
+            {
+                if (!_actionActive)
+                {
+                    AibuProviderPatch.SetOwner(null);
+                }
+            }
         }
 
-        // Maintains only the state required by the active provider and current finish policy.
+        // Maintains only the state required by the current finish policy.
         internal bool Maintain(out string reason)
         {
             reason = "";
@@ -797,9 +772,17 @@ namespace AutoKiss
                 {
                     // Let HFlag.click, SetPlay, and the active H procedure remain owned by
                     // the game's finish sequence. IsKissAction stays forced true so the
-                    // plugin-owned kiss state and gaze/eye effects remain active,
+                    // plugin-owned kiss state remains active,
                     // but mouth/DragStart are not rewritten while Finish owns the input.
                     _lastStatus = "finish action running while AutoKiss remains active";
+                    return true;
+                }
+
+                // A real native Aibu action has its own drag state and held-input path.
+                // Reissuing the generic click/DragStart resets native drag timing each update.
+                if (_nativeAibuAction && ShouldUseAibuKissMode && HasNativeAibuKissAction())
+                {
+                    _lastStatus = "native Aibu hold active";
                     return true;
                 }
 
@@ -822,91 +805,123 @@ namespace AutoKiss
         // Releases plugin-owned kiss state and optionally schedules conservative Aibu restoration.
         internal void Stop(string reason, bool allowAibuRecovery)
         {
-            bool wasActive = _actionActive || KissPatchGate.ForceKissAction;
-            KissPatchGate.ForceKissAction = false;
-            KissPatchGate.SetAibuContinuation(null, false);
-            _actionActive = false;
-            _actionIsAutomatic = false;
-            _activeKissEngineProvider = EffectiveKissEngineProvider.AutoKiss;
-            _finishInterruptPending = false;
-            _keepKissFinishResumeGraceSeconds = 0f;
-
-            if (!wasActive)
-            {
-                if (!allowAibuRecovery && _recoveryPending)
-                {
-                    CancelRecovery(reason);
-                }
-                return;
-            }
-
-            bool isAibu = IsAibuMode(ModeName);
-            bool recoveryAllowed = allowAibuRecovery && isAibu &&
-                _config.RestoreAibuContext.Value && _aibuContext != null;
-
             try
             {
-                ClearOwnedMouthClick();
-            }
-            catch (Exception ex)
-            {
-                _log.LogWarning("AutoKiss stop cleanup failed: " + ex.Message);
-            }
+                bool wasActive = _actionActive || KissPatchGate.ForceKissAction;
+                bool releaseNative = _nativeAibuAction && _actionIsAutomatic;
+                KissPatchGate.ForceKissAction = false;
+                KissPatchGate.SetAibuContinuation(null, false);
+                _actionActive = false;
+                _actionIsAutomatic = false;
+                _nativeAibuAction = false;
+                _finishInterruptPending = false;
+                _keepKissFinishResumeGraceSeconds = 0f;
 
-            if (recoveryAllowed)
-            {
-                _recoveryPending = true;
-                _recoveryDelaySeconds = Mathf.Max(0f, _config.AibuRestoreDelaySeconds.Value);
-                _recoveryStatus = "scheduled: " + _aibuContext.Summary;
-            }
-            else
-            {
-                RestoreOriginalClickIfSafe();
-                if (_aibuContext != null)
+                if (!wasActive)
                 {
-                    _recoveryStatus = "aibu recovery skipped: " + reason;
+                    if (!allowAibuRecovery && _recoveryPending)
+                    {
+                        CancelRecovery(reason);
+                    }
+                    return;
                 }
-                _aibuContext = null;
-                _recoveryPending = false;
-            }
 
-            _lastStatus = "stopped: " + reason;
-            _log.LogInfo("AutoKiss stopped kiss action: " + reason +
-                " | recovery=" + (recoveryAllowed ? "scheduled" : "not scheduled"));
+                bool isAibu = IsAibuMode(ModeName);
+                bool recoveryAllowed = allowAibuRecovery && isAibu &&
+                    _config.RestoreAibuContext.Value && _aibuContext != null;
+
+                bool nativeReleased = !releaseNative;
+                try
+                {
+                    ClearOwnedMouthClick();
+                    if (releaseNative)
+                    {
+                        nativeReleased = ReleaseNativeAibuAction();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _log.LogWarning("AutoKiss stop cleanup failed: " + ex.Message);
+                }
+                finally
+                {
+                    AibuProviderPatch.SetNativeOwner(null);
+                }
+                recoveryAllowed = recoveryAllowed && nativeReleased;
+
+                if (recoveryAllowed)
+                {
+                    _recoveryPending = true;
+                    _recoveryDelaySeconds = Mathf.Max(0f, _config.AibuRestoreDelaySeconds.Value);
+                    _recoveryStatus = "scheduled: " + _aibuContext.Summary;
+                }
+                else
+                {
+                    if (nativeReleased)
+                    {
+                        RestoreOriginalClickIfSafe();
+                    }
+                    _originalClickValue = null;
+                    if (_aibuContext != null)
+                    {
+                        _recoveryStatus = "aibu recovery skipped: " + reason;
+                    }
+                    _aibuContext = null;
+                    _recoveryPending = false;
+                }
+
+                _lastStatus = "stopped: " + reason;
+                _log.LogInfo("AutoKiss stopped kiss action: " + reason +
+                    " | recovery=" + (recoveryAllowed ? "scheduled" : "not scheduled"));
+            }
+            finally
+            {
+                if (!_recoveryPending)
+                {
+                    AibuProviderPatch.SetOwner(null);
+                }
+            }
         }
 
         internal void StopForFinish(string reason)
         {
-            bool wasActive = _actionActive || KissPatchGate.ForceKissAction;
-            KissPatchGate.ForceKissAction = false;
-            KissPatchGate.SetAibuContinuation(null, false);
-            _actionActive = false;
-            _actionIsAutomatic = false;
-            _activeKissEngineProvider = EffectiveKissEngineProvider.AutoKiss;
-            _finishInterruptPending = false;
-            _keepKissFinishResumeGraceSeconds = 0f;
-
             try
             {
-                // Only remove a mouth click still owned by AutoKiss. A finish click
-                // such as inside/outside/orgW must be left untouched for the game.
-                ClearOwnedMouthClick();
-            }
-            catch (Exception ex)
-            {
-                _log.LogWarning("AutoKiss finish takeover cleanup failed: " + ex.Message);
-            }
+                bool wasActive = _actionActive || KissPatchGate.ForceKissAction;
+                KissPatchGate.ForceKissAction = false;
+                KissPatchGate.SetAibuContinuation(null, false);
+                _actionActive = false;
+                _actionIsAutomatic = false;
+                _nativeAibuAction = false;
+                _finishInterruptPending = false;
+                _keepKissFinishResumeGraceSeconds = 0f;
 
-            _recoveryPending = false;
-            _recoveryDelaySeconds = 0f;
-            _aibuContext = null;
-            _originalClickValue = null;
-            _recoveryStatus = "skipped for finish takeover";
-            _lastStatus = "stopped for finish action: " + reason;
+                try
+                {
+                    // Only remove a mouth click still owned by AutoKiss. A finish click
+                    // such as inside/outside/orgW must be left untouched for the game.
+                    ClearOwnedMouthClick();
+                }
+                catch (Exception ex)
+                {
+                    _log.LogWarning("AutoKiss finish takeover cleanup failed: " + ex.Message);
+                }
 
-            if (wasActive)
+                _recoveryPending = false;
+                _recoveryDelaySeconds = 0f;
+                _aibuContext = null;
+                _originalClickValue = null;
+                _recoveryStatus = "skipped for finish takeover";
+                _lastStatus = "stopped for finish action: " + reason;
+
+                if (wasActive)
+                {
+                    _log.LogInfo("AutoKiss released AutoKiss for finish action: " + reason);
+                }
+            }
+            finally
             {
-                _log.LogInfo("AutoKiss released AutoKiss for finish action: " + reason);
+                AibuProviderPatch.SetOwner(null);
             }
         }
 
@@ -920,6 +935,10 @@ namespace AutoKiss
             _recoveryDelaySeconds = 0f;
             _aibuContext = null;
             _originalClickValue = null;
+            if (!_actionActive)
+            {
+                AibuProviderPatch.SetOwner(null);
+            }
         }
 
         public void Dispose()
@@ -937,6 +956,7 @@ namespace AutoKiss
             {
                 FinishAnimationPatchGate.Observer = null;
             }
+            AibuProviderPatch.SetOwner(null);
             try { _harmony.UnpatchSelf(); }
             catch { }
         }
@@ -988,16 +1008,22 @@ namespace AutoKiss
         }
 
         // Harmony patches are narrowly scoped to kiss-state observation and finish SetPlay calls.
-        // HarmonyPatchCompat hides the Harmony/HarmonyX overload difference between KK and KKS.
+
         private void PatchMethods()
         {
+            if (!_aibuProviderPatchAttempted)
+            {
+                _aibuProviderPatchAttempted = true;
+                AibuProviderPatch.TryPatch(_harmony, _log);
+            }
+
             if (_isKissActionMethod != null)
             {
                 string identity = _isKissMethodIdentity;
                 if (!String.Equals(identity, _patchedIsKissIdentity, StringComparison.Ordinal))
                 {
                     HarmonyMethod prefix = new HarmonyMethod(typeof(KissPatchGate), "IsKissActionPrefix");
-                    HarmonyPatchCompat.Patch(_harmony, _isKissActionMethod, prefix, null, null, null, null);
+                    _harmony.Patch(_isKissActionMethod, prefix, null, null, null, null);
                     _patchedIsKissIdentity = identity;
                 }
             }
@@ -1010,7 +1036,8 @@ namespace AutoKiss
                     try
                     {
                         HarmonyMethod transpiler = new HarmonyMethod(typeof(KissPatchGate), "DragActionTranspiler");
-                        HarmonyPatchCompat.Patch(_harmony, _dragActionMethod, null, null, transpiler, null, null);
+                        transpiler.priority = HarmonyLib.Priority.First;
+                        _harmony.Patch(_dragActionMethod, null, null, transpiler, null, null);
                         _patchedDragActionIdentity = identity;
                     }
                     catch (Exception ex)
@@ -1029,7 +1056,8 @@ namespace AutoKiss
                     try
                     {
                         HarmonyMethod transpiler = new HarmonyMethod(typeof(KissPatchGate), "KissActionTranspiler");
-                        HarmonyPatchCompat.Patch(_harmony, _kissActionMethod, null, null, transpiler, null, null);
+                        transpiler.priority = HarmonyLib.Priority.First;
+                        _harmony.Patch(_kissActionMethod, null, null, transpiler, null, null);
                         _patchedKissActionIdentity = identity;
                     }
                     catch (Exception ex)
@@ -1048,7 +1076,7 @@ namespace AutoKiss
                     try
                     {
                         HarmonyMethod transpiler = new HarmonyMethod(typeof(KissPatchGate), "OnCollisionTranspiler");
-                        HarmonyPatchCompat.Patch(_harmony, _onCollisionMethod, null, null, transpiler, null, null);
+                        _harmony.Patch(_onCollisionMethod, null, null, transpiler, null, null);
                         _patchedOnCollisionIdentity = identity;
                     }
                     catch (Exception ex)
@@ -1065,7 +1093,7 @@ namespace AutoKiss
                 if (!String.Equals(identity, _patchedAddKissIdentity, StringComparison.Ordinal))
                 {
                     HarmonyMethod postfix = new HarmonyMethod(typeof(KissPatchGate), "AddKissPostfix");
-                    HarmonyPatchCompat.Patch(_harmony, _addKissMethod, null, postfix, null, null, null);
+                    _harmony.Patch(_addKissMethod, null, postfix, null, null, null);
                     _patchedAddKissIdentity = identity;
                 }
             }
@@ -1112,7 +1140,7 @@ namespace AutoKiss
 
             // AllowFinishAndKeepKiss deliberately lets the original SetPlay call run
             // without releasing AutoKiss. The tracker temporarily yields HFlag.click
-            // ownership to Finish while keeping IsKissAction and gaze/eye effects active.
+            // ownership to Finish while keeping IsKissAction active.
             return true;
         }
 
@@ -1182,7 +1210,7 @@ namespace AutoKiss
                 {
                     HarmonyMethod prefix = new HarmonyMethod(typeof(FinishAnimationPatchGate), "SetPlayPrefix");
                     HarmonyMethod postfix = new HarmonyMethod(typeof(FinishAnimationPatchGate), "SetPlayPostfix");
-                    HarmonyPatchCompat.Patch(_harmony, method, prefix, postfix, null, null, null);
+                    _harmony.Patch(method, prefix, postfix, null, null, null);
                     _patchedSetPlayIdentities.Add(identity);
                     _log.LogInfo("AutoKiss patched finish animation event source: " +
                         method.DeclaringType.FullName + "." + MethodLabel(method));
@@ -1676,49 +1704,6 @@ namespace AutoKiss
                 String.Equals(value.GetType().Name, "HFlag", StringComparison.Ordinal);
         }
 
-        private object FindSensibleHKissInstance()
-        {
-            return _compatibility == null ? null : _compatibility.FindSensibleHKissInstance();
-        }
-
-        private bool IsSensibleHKissActive()
-        {
-            object instance = FindSensibleHKissInstance();
-            object active = ReflectionAccess.GetMemberValue(instance, "kissAction");
-            return active is bool && (bool)active;
-        }
-
-        private bool TryStartSensibleHFallback()
-        {
-            object instance = FindSensibleHKissInstance();
-            if (instance == null)
-            {
-                return false;
-            }
-
-            object alreadyActive = ReflectionAccess.GetMemberValue(instance, "kissAction");
-            if (alreadyActive is bool && (bool)alreadyActive)
-            {
-                return true;
-            }
-
-            MethodInfo cyuMethod = ReflectionAccess.FindMethod(instance.GetType(), "Cyu", 1);
-            if (cyuMethod == null)
-            {
-                return false;
-            }
-
-            ParameterInfo[] parameters = cyuMethod.GetParameters();
-            object mouth = ReflectionAccess.FindEnumValue(parameters[0].ParameterType, "mouth");
-            if (mouth == null)
-            {
-                return false;
-            }
-
-            cyuMethod.Invoke(instance, new object[] { mouth });
-            return true;
-        }
-
         private static MethodInfo FindFirstMethod(Type type, string[] names, int[] parameterCounts)
         {
             if (type == null)
@@ -1858,7 +1843,7 @@ namespace AutoKiss
         private bool TryStartNativeAibuKiss(out string reason)
         {
             reason = "";
-            if (!IsAibuMode(ModeName) || _activeKissEngineProvider != EffectiveKissEngineProvider.AutoKiss)
+            if (!IsAibuMode(ModeName))
             {
                 reason = "not native Aibu";
                 return false;
@@ -1884,11 +1869,7 @@ namespace AutoKiss
                 KissPatchGate.EndNativeAibuStart();
             }
 
-            object rawKiss = ReflectionAccess.GetMemberValue(_handCtrl, "isKiss");
-            bool nativeKiss = rawKiss is bool && (bool)rawKiss;
-            object rawAction = ReflectionAccess.GetMemberValue(_handCtrl, "action");
-            bool actionOwned = String.Equals(ReflectionAccess.NameOf(rawAction), "action", StringComparison.OrdinalIgnoreCase);
-            if (!nativeKiss && !actionOwned)
+            if (!HasNativeAibuKissAction())
             {
                 reason = "native Aibu mouth action was not accepted by the game";
                 return false;
@@ -1896,6 +1877,86 @@ namespace AutoKiss
 
             reason = "native HandCtrl.OnCollision mouth action started";
             return true;
+        }
+
+        private bool ReleaseNativeAibuAction()
+        {
+            if (!IsBoundContextCurrent() || !IsAibuMode(ModeName) || _dragActionMethod == null)
+            {
+                _log.LogInfo("AutoKiss native release: skipped (context changed or unavailable).");
+                return false;
+            }
+            if (!HasNativeAibuKissAction())
+            {
+                bool completed = IsNativeAibuReleaseComplete();
+                _log.LogInfo(completed ? "AutoKiss native release: already completed by game." :
+                    "AutoKiss native release: unconfirmed (drag state remains active or unavailable).");
+                return completed;
+            }
+            object rawKiss = ReflectionAccess.GetMemberValue(_handCtrl, "isKiss");
+            string action = ReflectionAccess.NameOf(ReflectionAccess.GetMemberValue(_handCtrl, "action"));
+            string ctrl = ReflectionAccess.NameOf(ReflectionAccess.GetMemberValue(_handCtrl, "ctrl"));
+            if (!(rawKiss is bool && (bool)rawKiss) ||
+                !String.Equals(action, "action", StringComparison.OrdinalIgnoreCase) ||
+                !String.Equals(ctrl, "drag", StringComparison.OrdinalIgnoreCase) ||
+                !IsAibuContinuationPatchReady)
+            {
+                _log.LogWarning("AutoKiss native release: skipped (native drag ownership unconfirmed).");
+                return false;
+            }
+            string click = ReflectionAccess.NameOf(ReflectionAccess.GetMemberValue(_hFlag, "click")).ToLowerInvariant();
+            if (Input.GetMouseButton(0) || (click != "none" && click != "0" && click != "mouth" && click != "-"))
+            {
+                _log.LogInfo("AutoKiss native release: deferred to existing game input.");
+                return false;
+            }
+            // The normal native release branch restores camera and action state. Only this
+            // explicit call ignores a provider's simulated hold; physical input is preserved.
+            try
+            {
+                KissPatchGate.BeginNativeAibuRelease(_handCtrl);
+                InvokeNoArgs(_dragActionMethod, _handCtrl);
+            }
+            finally
+            {
+                KissPatchGate.EndNativeAibuRelease();
+            }
+            bool released = IsNativeAibuReleaseComplete();
+            if (released)
+            {
+                _log.LogInfo("AutoKiss native release: completed.");
+            }
+            else
+            {
+                _log.LogWarning("AutoKiss native release: unconfirmed; captured context will not be restored.");
+            }
+            return released;
+        }
+
+        private bool IsNativeAibuReleaseComplete()
+        {
+            object rawDrag = ReflectionAccess.GetMemberValue(_hFlag, "drag");
+            return !HasNativeAibuKissAction() && rawDrag is bool && !(bool)rawDrag;
+        }
+
+        private bool HasNativeAibuKissAction()
+        {
+            object rawKiss = ReflectionAccess.GetMemberValue(_handCtrl, "isKiss");
+            bool nativeKiss = rawKiss is bool && (bool)rawKiss;
+            object rawAction = ReflectionAccess.GetMemberValue(_handCtrl, "action");
+            bool actionOwned = String.Equals(ReflectionAccess.NameOf(rawAction), "action", StringComparison.OrdinalIgnoreCase);
+            return nativeKiss || actionOwned;
+        }
+
+        private string AibuReadinessDetails()
+        {
+            return "OnCollision=" + MethodLabel(_onCollisionMethod) +
+                ", mouthEnum=" + (_mouthTouchValue != null ? "ready" : "missing") +
+                ", startPatched=" + (_onCollisionMethod != null && String.Equals(_patchedOnCollisionIdentity, _onCollisionMethodIdentity, StringComparison.Ordinal)) +
+                ", startCalls=" + KissPatchGate.OnCollisionMouseDownReplacementCount +
+                ", DragAction=" + MethodLabel(_dragActionMethod) +
+                ", holdPatched=" + (_dragActionMethod != null && String.Equals(_patchedDragActionIdentity, _dragActionMethodIdentity, StringComparison.Ordinal)) +
+                ", holdCalls=" + KissPatchGate.DragActionHeldInputCount;
         }
 
         private bool IsAibuNativeStartReady
@@ -1914,7 +1975,7 @@ namespace AutoKiss
             {
                 // Native mouth actions use ctrl=drag in KK/KKS. DragAction is therefore the
                 // required hold path; KissAction remains patched only as a compatibility fallback.
-                return _dragActionMethod != null && KissPatchGate.DragActionMouseButtonReplacementCount > 0 &&
+                return _dragActionMethod != null && KissPatchGate.DragActionHeldInputCount > 0 &&
                     String.Equals(_patchedDragActionIdentity, _dragActionMethodIdentity, StringComparison.Ordinal);
             }
         }
@@ -1924,8 +1985,7 @@ namespace AutoKiss
             get
             {
                 return _actionActive && _actionIsAutomatic && _config.UseAibuKissMode.Value &&
-                    _activeKissEngineProvider == EffectiveKissEngineProvider.AutoKiss &&
-                    IsAibuMode(ModeName) && IsAibuContinuationPatchReady &&
+                    _nativeAibuAction && IsAibuMode(ModeName) && IsAibuContinuationPatchReady &&
                     !FinishActionOwnsInputWhileKissContinues;
             }
         }

@@ -1,4 +1,4 @@
-// AutoKiss Flow source file: HSceneFlowController.cs
+// AutoHSetup source file: HSceneSetupController.cs
 // Purpose: Owns initial H-location/position flow and the delayed Aibu-to-Sonyu transition.
 // Notes: A concrete H position takes priority over location. The controller first prepares a
 //        compatible H point, then asks the vanilla game to change to the requested position.
@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace AutoKiss
 {
-    internal enum HSceneFlowRequestKind
+    internal enum HSceneSetupRequestKind
     {
         None = 0,
         InitialLocation = 1,
@@ -17,7 +17,7 @@ namespace AutoKiss
         AibuToSonyu = 3
     }
 
-    internal sealed class HSceneFlowController : IDisposable
+    internal sealed class HSceneSetupController : IDisposable
     {
         private readonly PluginConfig _config;
         private readonly ManualLogSource _log;
@@ -49,13 +49,13 @@ namespace AutoKiss
         private string _status = "idle";
         private bool _disposed;
 
-        internal HSceneFlowController(PluginConfig config, ManualLogSource log)
+        internal HSceneSetupController(PluginConfig config, ManualLogSource log)
         {
             _config = config;
             _log = log;
             _transitionBridge = new HSceneTransitionBridge(config, log);
             _locationBridge = new HSceneLocationBridge(config, log);
-            _appearanceBridge = new HSceneAppearanceBridge(config, log);
+            _appearanceBridge = new HSceneAppearanceBridge(config);
         }
 
         internal bool RuntimeEnabled
@@ -67,11 +67,6 @@ namespace AutoKiss
                     _config.OverrideInitialFemaleClothes.Value ||
                     _config.AutoTransitionAibuToSonyu.Value;
             }
-        }
-
-        internal bool SuppressAutomaticKissStart
-        {
-            get { return _transitionSettleSeconds > 0f || _pendingSonyuAfterLocation; }
         }
 
         internal string Status
@@ -125,7 +120,7 @@ namespace AutoKiss
             _appearanceBridge.Invalidate();
         }
 
-        internal HSceneFlowRequestKind Tick(
+        internal HSceneSetupRequestKind Tick(
             bool isHScene,
             bool isVrScene,
             bool inputUiBlocked,
@@ -143,7 +138,7 @@ namespace AutoKiss
                 {
                     ResetSceneState();
                 }
-                return HSceneFlowRequestKind.None;
+                return HSceneSetupRequestKind.None;
             }
 
             if (!RuntimeEnabled)
@@ -152,20 +147,20 @@ namespace AutoKiss
                 _initialLocationHandled = true;
                 _initialPositionHandled = true;
                 _status = "H-scene flow disabled";
-                return HSceneFlowRequestKind.None;
+                return HSceneSetupRequestKind.None;
             }
 
             string mode = _transitionBridge.ModeName;
             if (IsUnknownMode(mode))
             {
                 _status = "waiting for initial H mode";
-                return HSceneFlowRequestKind.None;
+                return HSceneSetupRequestKind.None;
             }
 
-            if (!_transitionBridge.IsReadyForFlow)
+            if (!_transitionBridge.IsReadyForSetup)
             {
                 _status = "waiting for H-scene flow readiness";
-                return HSceneFlowRequestKind.None;
+                return HSceneSetupRequestKind.None;
             }
 
             if (!_appearanceHandled)
@@ -177,12 +172,12 @@ namespace AutoKiss
                 else if (!_appearanceBridge.IsReady)
                 {
                     _status = "waiting for loaded clothing-state metadata";
-                    return HSceneFlowRequestKind.None;
+                    return HSceneSetupRequestKind.None;
                 }
                 else if (_flowRetrySeconds > 0f)
                 {
                     _status = "waiting to retry initial female clothing";
-                    return HSceneFlowRequestKind.None;
+                    return HSceneSetupRequestKind.None;
                 }
                 else
                 {
@@ -191,14 +186,14 @@ namespace AutoKiss
                     {
                         _status = appearanceReason;
                         _flowRetrySeconds = 0.25f;
-                        return HSceneFlowRequestKind.None;
+                        return HSceneSetupRequestKind.None;
                     }
 
                     _appearanceHandled = true;
                     _status = appearanceReason;
                     if (_log != null)
                     {
-                        _log.LogInfo("AutoKiss Flow H-scene flow: " + appearanceReason);
+                        _log.LogInfo("AutoHSetup H-scene flow: " + appearanceReason);
                     }
                 }
             }
@@ -221,7 +216,7 @@ namespace AutoKiss
             if (_transitionSettleSeconds > 0f)
             {
                 _status = "H-scene flow settling (" + _transitionSettleSeconds.ToString("0.00") + " s)";
-                return HSceneFlowRequestKind.None;
+                return HSceneSetupRequestKind.None;
             }
 
             if (_pendingSonyuAfterLocation)
@@ -229,15 +224,15 @@ namespace AutoKiss
                 if (inputUiBlocked)
                 {
                     _status = "Sonyu transition paused by settings UI after compatible-location move";
-                    return HSceneFlowRequestKind.None;
+                    return HSceneSetupRequestKind.None;
                 }
                 if (_flowRetrySeconds > 0f)
                 {
                     _status = "waiting to retry Sonyu transition";
-                    return HSceneFlowRequestKind.None;
+                    return HSceneSetupRequestKind.None;
                 }
                 requestReason = "compatible H location prepared for Sonyu";
-                return HSceneFlowRequestKind.AibuToSonyu;
+                return HSceneSetupRequestKind.AibuToSonyu;
             }
 
             if (!_initialLocationHandled)
@@ -249,17 +244,17 @@ namespace AutoKiss
                 else if (inputUiBlocked)
                 {
                     _status = "initial H location paused by settings UI";
-                    return HSceneFlowRequestKind.None;
+                    return HSceneSetupRequestKind.None;
                 }
                 else if (_flowRetrySeconds <= 0f)
                 {
                     requestReason = "apply preferred initial H location";
-                    return HSceneFlowRequestKind.InitialLocation;
+                    return HSceneSetupRequestKind.InitialLocation;
                 }
                 else
                 {
                     _status = "waiting to retry initial H location";
-                    return HSceneFlowRequestKind.None;
+                    return HSceneSetupRequestKind.None;
                 }
             }
 
@@ -278,17 +273,17 @@ namespace AutoKiss
                 else if (inputUiBlocked)
                 {
                     _status = "initial H position paused by settings UI";
-                    return HSceneFlowRequestKind.None;
+                    return HSceneSetupRequestKind.None;
                 }
                 else if (_flowRetrySeconds <= 0f)
                 {
                     requestReason = "apply configured initial H position";
-                    return HSceneFlowRequestKind.InitialPosition;
+                    return HSceneSetupRequestKind.InitialPosition;
                 }
                 else
                 {
                     _status = "waiting to retry initial H position";
-                    return HSceneFlowRequestKind.None;
+                    return HSceneSetupRequestKind.None;
                 }
             }
 
@@ -311,19 +306,19 @@ namespace AutoKiss
 
             if (!_aibuTimerRunning || _aibuTransitionHandled)
             {
-                return HSceneFlowRequestKind.None;
+                return HSceneSetupRequestKind.None;
             }
 
             if (!_config.AutoTransitionAibuToSonyu.Value)
             {
                 CancelCountdown("Aibu -> Sonyu cancelled because automation was disabled");
-                return HSceneFlowRequestKind.None;
+                return HSceneSetupRequestKind.None;
             }
 
             if (!_transitionBridge.IsAibuMode)
             {
                 CancelCountdown("Aibu -> Sonyu cancelled because mode changed");
-                return HSceneFlowRequestKind.None;
+                return HSceneSetupRequestKind.None;
             }
 
             _aibuTimerPaused = inputUiBlocked;
@@ -331,23 +326,23 @@ namespace AutoKiss
             {
                 _status = "Aibu -> Sonyu timer paused by settings UI at " +
                     _aibuSecondsRemaining.ToString("0.00") + " s";
-                return HSceneFlowRequestKind.None;
+                return HSceneSetupRequestKind.None;
             }
 
             _aibuSecondsRemaining = Mathf.Max(0f, _aibuSecondsRemaining - step);
             _status = "Aibu -> Sonyu in " + _aibuSecondsRemaining.ToString("0.00") + " s";
             if (_aibuSecondsRemaining > 0f)
             {
-                return HSceneFlowRequestKind.None;
+                return HSceneSetupRequestKind.None;
             }
 
             _aibuTimerRunning = false;
             _aibuTimerPaused = false;
             requestReason = "Aibu delay elapsed";
-            return HSceneFlowRequestKind.AibuToSonyu;
+            return HSceneSetupRequestKind.AibuToSonyu;
         }
 
-        internal bool ExecuteRequest(HSceneFlowRequestKind request, string requestReason, out string result)
+        internal bool ExecuteRequest(HSceneSetupRequestKind request, string requestReason, out string result)
         {
             result = "";
             bool success = false;
@@ -356,7 +351,7 @@ namespace AutoKiss
 
             switch (request)
             {
-                case HSceneFlowRequestKind.InitialLocation:
+                case HSceneSetupRequestKind.InitialLocation:
                     success = _locationBridge.TryApplyConfiguredLocation(out detail);
                     if (success)
                     {
@@ -378,7 +373,7 @@ namespace AutoKiss
                     }
                     break;
 
-                case HSceneFlowRequestKind.InitialPosition:
+                case HSceneSetupRequestKind.InitialPosition:
                     success = ExecuteInitialPositionRequest(out detail, out completed);
                     if (completed)
                     {
@@ -417,7 +412,7 @@ namespace AutoKiss
                     }
                     break;
 
-                case HSceneFlowRequestKind.AibuToSonyu:
+                case HSceneSetupRequestKind.AibuToSonyu:
                     success = ExecuteSonyuRequest(out detail, out completed);
                     if (completed)
                     {
@@ -472,7 +467,7 @@ namespace AutoKiss
 
             if (_log != null)
             {
-                _log.LogWarning("AutoKiss Flow H-scene flow: " + result);
+                _log.LogWarning("AutoHSetup H-scene flow: " + result);
             }
             return false;
         }
@@ -488,12 +483,12 @@ namespace AutoKiss
                 string targetReason;
                 if (!_transitionBridge.TryGetPreferredInitialAnimation(out preferredAnimation, out targetReason))
                 {
-                    // The full catalog is loaded by IsReadyForFlow. At this point a missing concrete
+                    // The full catalog is loaded by IsReadyForSetup. At this point a missing concrete
                     // target is terminal for location discovery; let the configured fallback decide.
                     _initialPositionLocationPrepared = true;
                     if (_log != null)
                     {
-                        _log.LogInfo("AutoKiss Flow H-scene flow: " + targetReason +
+                        _log.LogInfo("AutoHSetup H-scene flow: " + targetReason +
                             "; applying InitialHPositionFallback.");
                     }
                 }
@@ -545,7 +540,7 @@ namespace AutoKiss
                     _sonyuLocationPrepared = true;
                     if (_log != null)
                     {
-                        _log.LogInfo("AutoKiss Flow H-scene flow: " + targetReason +
+                        _log.LogInfo("AutoHSetup H-scene flow: " + targetReason +
                             "; applying SonyuPositionFallback.");
                     }
                 }

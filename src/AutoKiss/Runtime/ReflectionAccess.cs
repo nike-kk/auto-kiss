@@ -23,11 +23,57 @@ namespace AutoKiss
         private static readonly HashSet<string> MissingLoadedTypes =
             new HashSet<string>(StringComparer.Ordinal);
 
+        private static bool _assemblyLoadSubscribed;
+        private static int _assemblyLoadGeneration;
+
+        private static readonly object MemberCacheSync = new object();
+        private static readonly Dictionary<MemberLookupKey, MemberInfo> MemberCache =
+            new Dictionary<MemberLookupKey, MemberInfo>();
+
+        private struct MemberLookupKey : IEquatable<MemberLookupKey>
+        {
+            private readonly Type _type;
+            private readonly string _name;
+            private readonly bool _isStatic;
+            private readonly bool _isProperty;
+
+            internal MemberLookupKey(Type type, string name, bool isStatic, bool isProperty)
+            {
+                _type = type;
+                _name = name;
+                _isStatic = isStatic;
+                _isProperty = isProperty;
+            }
+
+            public bool Equals(MemberLookupKey other)
+            {
+                return _type == other._type && String.Equals(_name, other._name, StringComparison.Ordinal) &&
+                    _isStatic == other._isStatic && _isProperty == other._isProperty;
+            }
+
+            public override bool Equals(object obj)
+            {
+                return obj is MemberLookupKey && Equals((MemberLookupKey)obj);
+            }
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int hash = _type.GetHashCode();
+                    hash = hash * 397 ^ StringComparer.Ordinal.GetHashCode(_name);
+                    hash = hash * 397 ^ _isStatic.GetHashCode();
+                    return hash * 397 ^ _isProperty.GetHashCode();
+                }
+            }
+        }
+
         static ReflectionAccess()
         {
             try
             {
                 AppDomain.CurrentDomain.AssemblyLoad += OnAssemblyLoaded;
+                _assemblyLoadSubscribed = true;
             }
             catch
             {
@@ -39,6 +85,7 @@ namespace AutoKiss
         {
             lock (LoadedTypeCacheSync)
             {
+                unchecked { _assemblyLoadGeneration++; }
                 MissingLoadedTypes.Clear();
             }
         }
@@ -92,7 +139,7 @@ namespace AutoKiss
             return null;
         }
 
-        private static bool TryGetMemberValueByName(object target, string name, out object value)
+        internal static bool TryGetMemberValueByName(object target, string name, out object value)
         {
             value = null;
             if (target == null || String.IsNullOrEmpty(name))
@@ -197,24 +244,6 @@ namespace AutoKiss
             return property == null ? null : property.PropertyType;
         }
 
-        internal static bool HasMember(Type type, params string[] names)
-        {
-            if (type == null || names == null)
-            {
-                return false;
-            }
-
-            for (int i = 0; i < names.Length; i++)
-            {
-                if (FindField(type, names[i], false) != null || FindProperty(type, names[i], false) != null)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
         internal static MethodInfo FindMethod(Type type, string name, int parameterCount)
         {
             if (type == null || String.IsNullOrEmpty(name))
@@ -275,8 +304,10 @@ namespace AutoKiss
                 return null;
             }
 
+            int generation;
             lock (LoadedTypeCacheSync)
             {
+                generation = _assemblyLoadGeneration;
                 Type cached;
                 if (LoadedTypeCache.TryGetValue(fullName, out cached))
                 {
@@ -312,7 +343,10 @@ namespace AutoKiss
 
             lock (LoadedTypeCacheSync)
             {
-                MissingLoadedTypes.Add(fullName);
+                if (_assemblyLoadSubscribed && generation == _assemblyLoadGeneration)
+                {
+                    MissingLoadedTypes.Add(fullName);
+                }
             }
             return null;
         }
@@ -357,40 +391,58 @@ namespace AutoKiss
 
         private static FieldInfo FindField(Type type, string name, bool isStatic)
         {
-            BindingFlags flags = isStatic ? DeclaredStatic : DeclaredInstance;
-            for (Type current = type; current != null; current = current.BaseType)
-            {
-                try
-                {
-                    FieldInfo field = current.GetField(name, flags);
-                    if (field != null)
-                    {
-                        return field;
-                    }
-                }
-                catch { }
-            }
-
-            return null;
+            return (FieldInfo)FindMember(type, name, isStatic, false);
         }
 
         private static PropertyInfo FindProperty(Type type, string name, bool isStatic)
         {
+            return (PropertyInfo)FindMember(type, name, isStatic, true);
+        }
+
+        private static MemberInfo FindMember(Type type, string name, bool isStatic, bool isProperty)
+        {
+            if (type == null || String.IsNullOrEmpty(name))
+            {
+                return null;
+            }
+
+            MemberLookupKey key = new MemberLookupKey(type, name, isStatic, isProperty);
+            MemberInfo member;
+            lock (MemberCacheSync)
+            {
+                if (MemberCache.TryGetValue(key, out member))
+                {
+                    return member;
+                }
+            }
+
             BindingFlags flags = isStatic ? DeclaredStatic : DeclaredInstance;
+            member = null;
+            bool cacheable = true;
             for (Type current = type; current != null; current = current.BaseType)
             {
                 try
                 {
-                    PropertyInfo property = current.GetProperty(name, flags);
-                    if (property != null)
+                    member = isProperty ? (MemberInfo)current.GetProperty(name, flags) : current.GetField(name, flags);
+                    if (member != null)
                     {
-                        return property;
+                        break;
                     }
                 }
-                catch { }
+                catch
+                {
+                    cacheable = false;
+                }
             }
 
-            return null;
+            if (cacheable)
+            {
+                lock (MemberCacheSync)
+                {
+                    MemberCache[key] = member;
+                }
+            }
+            return member;
         }
     }
 }

@@ -74,9 +74,7 @@ namespace AutoKiss
 
             int bestHScore = Int32.MinValue;
             MonoBehaviour bestHController = null;
-            string bestHIdentity = null;
             MonoBehaviour vrController = null;
-            string vrIdentity = null;
 
             for (int i = 0; i < behaviours.Length; i++)
             {
@@ -96,7 +94,6 @@ namespace AutoKiss
                     if (vrController == null)
                     {
                         vrController = behaviour;
-                        vrIdentity = Identity(behaviour, "VR controller");
                     }
                     continue;
                 }
@@ -106,15 +103,14 @@ namespace AutoKiss
                 {
                     bestHScore = score;
                     bestHController = behaviour;
-                    bestHIdentity = Identity(behaviour, "score=" + score);
                 }
             }
 
             result.IsVrScene = vrController != null;
             result.IsHScene = !result.IsVrScene && bestHScore >= 600;
             result.ControllerIdentity = result.IsVrScene
-                ? vrIdentity
-                : (result.IsHScene ? bestHIdentity : "-");
+                ? Identity(vrController, "VR controller")
+                : (result.IsHScene ? Identity(bestHController, "score=" + bestHScore) : "-");
             result.Controller = result.IsVrScene ? vrController : (result.IsHScene ? bestHController : null);
 
             if (result.IsVrScene)
@@ -148,12 +144,13 @@ namespace AutoKiss
             string typeName = type.Name;
             string fullName = type.FullName ?? typeName;
             int score = 0;
+            object flags = ReflectionAccess.GetMemberValue(behaviour, "flags", "flag", "hFlag");
+            bool hasHFlag = flags != null && String.Equals(flags.GetType().Name, "HFlag", StringComparison.Ordinal);
 
             if (String.Equals(typeName, "HandCtrl", StringComparison.Ordinal))
             {
                 score += 900;
-                object flags = ReflectionAccess.GetMemberValue(behaviour, "flags", "flag", "hFlag");
-                if (flags != null && String.Equals(flags.GetType().Name, "HFlag", StringComparison.Ordinal))
+                if (hasHFlag)
                 {
                     score += 300;
                 }
@@ -179,13 +176,9 @@ namespace AutoKiss
                 score += 250;
             }
 
-            if (ReflectionAccess.HasMember(type, "flags", "flag", "hFlag"))
+            if (hasHFlag)
             {
-                object flags = ReflectionAccess.GetMemberValue(behaviour, "flags", "flag", "hFlag");
-                if (flags != null && String.Equals(flags.GetType().Name, "HFlag", StringComparison.Ordinal))
-                {
-                    score += 600;
-                }
+                score += 600;
             }
 
             string lower = fullName.ToLowerInvariant();

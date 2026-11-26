@@ -1,8 +1,8 @@
-@rem Interactive AutoKiss Flow wrapper for build-all.ps1.
+@rem Interactive AutoKiss wrapper for build-all.ps1.
 @echo off
 setlocal EnableExtensions
 
-if not exist "%~dp0.dependencies\" goto dependencies_missing
+if not exist "%~dp0..\.dependencies\" goto dependencies_missing
 
 :choose_reference_source
 set "USE_DEPS="

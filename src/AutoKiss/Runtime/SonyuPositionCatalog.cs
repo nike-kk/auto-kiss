@@ -1,4 +1,4 @@
-﻿// AutoKiss source file: SonyuPositionCatalog.cs
+// AutoHSetup source file: SonyuPositionCatalog.cs
 // Purpose: Discovers Sonyu position IDs/names and draws the dynamic Configuration Manager selector.
 // Notes: KK stores H animation lists as text assets, while KKS stores AnimationInfoData assets.
 //        The catalog is loaded lazily once and HSceneProc data supplements it when available.
@@ -83,9 +83,9 @@ namespace AutoKiss
                     return;
                 }
 #if KKS
-                string fileName = "AutoKiss.SonyuPositions.KKS.cache";
+                string fileName = "AutoHSetup.SonyuPositions.KKS.cache";
 #else
-                string fileName = "AutoKiss.SonyuPositions.KK.cache";
+                string fileName = "AutoHSetup.SonyuPositions.KK.cache";
 #endif
                 string path = Path.Combine(directory, fileName);
                 lock (Sync)
@@ -137,12 +137,12 @@ namespace AutoKiss
                 {
                     if (added > 0)
                     {
-                        log.LogInfo("AutoKiss Sonyu catalog: loaded " + added +
+                        log.LogInfo("AutoHSetup Sonyu catalog: loaded " + added +
                             " position IDs from the installed game's AnimationInfo_02 data.");
                     }
                     else
                     {
-                        log.LogWarning("AutoKiss Sonyu catalog: no AnimationInfo_02 position IDs were discovered; " +
+                        log.LogWarning("AutoHSetup Sonyu catalog: no AnimationInfo_02 position IDs were discovered; " +
                             "the catalog will be supplemented when an H scene becomes available.");
                     }
                 }
@@ -651,7 +651,7 @@ namespace AutoKiss
             }
             if (loaded > 0 && log != null)
             {
-                log.LogInfo("AutoKiss Sonyu catalog: restored " + loaded +
+                log.LogInfo("AutoHSetup Sonyu catalog: restored " + loaded +
                     " cached position IDs from " + Path.GetFileName(path) + ".");
             }
         }
@@ -687,7 +687,7 @@ namespace AutoKiss
                 }
                 using (StreamWriter writer = new StreamWriter(path, false, new UTF8Encoding(false)))
                 {
-                    writer.WriteLine("# AutoKiss Sonyu position catalog cache v1");
+                    writer.WriteLine("# AutoHSetup Sonyu position catalog cache v1");
                     for (int i = 0; i < entries.Count; i++)
                     {
                         KeyValuePair<int, string> entry = entries[i];
@@ -701,7 +701,7 @@ namespace AutoKiss
                 }
                 if (log != null)
                 {
-                    log.LogInfo("AutoKiss Sonyu catalog: cached " + entries.Count +
+                    log.LogInfo("AutoHSetup Sonyu catalog: cached " + entries.Count +
                         " position IDs for future launches.");
                 }
             }
@@ -745,7 +745,7 @@ namespace AutoKiss
         {
             if (log != null)
             {
-                log.LogWarning("AutoKiss Sonyu catalog: " + message);
+                log.LogWarning("AutoHSetup Sonyu catalog: " + message);
             }
         }
     }
@@ -767,21 +767,25 @@ namespace AutoKiss
                 return;
             }
 
-            SonyuPositionInfo[] positions = SonyuPositionCatalog.Snapshot(log);
+            SonyuPositionCatalog.EnsureGameCatalogLoaded(log);
+            bool opening = false;
             string current = SonyuPositionCatalog.Describe(target.Value, log);
 
             if (GUILayout.Button((_expanded ? "▲ " : "▼ ") + current, GUILayout.ExpandWidth(true)))
             {
                 _expanded = !_expanded;
-                if (_expanded)
-                {
-                    _page = FindPage(positions, target.Value);
-                }
+                opening = _expanded;
             }
 
             if (!_expanded)
             {
                 return;
+            }
+
+            SonyuPositionInfo[] positions = SonyuPositionCatalog.Snapshot(log);
+            if (opening)
+            {
+                _page = FindPage(positions, target.Value);
             }
 
             int pageCount = Math.Max(1, (positions.Length + PageSize - 1) / PageSize);
@@ -809,7 +813,7 @@ namespace AutoKiss
 
             if (_expanded && positions.Length <= 2 && !SonyuPositionCatalog.GameCatalogLoaded)
             {
-                GUILayout.Label("Position catalog is not available yet. Enter an H scene once to discover it; AutoKiss will cache the catalog for future launches.");
+                GUILayout.Label("Position catalog is not available yet. Enter an H scene once to discover it; AutoHSetup will cache the catalog for future launches.");
             }
 
             if (_expanded && SonyuPositionCatalog.CurrentAvailabilityKnown)

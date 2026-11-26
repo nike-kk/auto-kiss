@@ -1,4 +1,4 @@
-﻿// AutoKiss source file: HPositionCatalog.cs
+// AutoHSetup source file: HPositionCatalog.cs
 // Purpose: Discovers Aibu/Houshi/Sonyu animation IDs and names for the initial-position selector.
 // Notes: The stable config value is "mode:id". Catalog data is cached between launches and
 //        current H-point availability is kept separately as transient runtime metadata.
@@ -80,9 +80,9 @@ namespace AutoKiss
                     return;
                 }
 #if KKS
-                string fileName = "AutoKiss.HPositions.KKS.cache";
+                string fileName = "AutoHSetup.HPositions.KKS.cache";
 #else
-                string fileName = "AutoKiss.HPositions.KK.cache";
+                string fileName = "AutoHSetup.HPositions.KK.cache";
 #endif
                 string path = Path.Combine(directory, fileName);
                 lock (Sync)
@@ -132,12 +132,12 @@ namespace AutoKiss
                 {
                     if (added > 0)
                     {
-                        log.LogInfo("AutoKiss H-position catalog: loaded " + added +
+                        log.LogInfo("AutoHSetup H-position catalog: loaded " + added +
                             " Aibu/Houshi/Sonyu entries from the installed game.");
                     }
                     else
                     {
-                        log.LogWarning("AutoKiss H-position catalog: no global position entries were discovered; " +
+                        log.LogWarning("AutoHSetup H-position catalog: no global position entries were discovered; " +
                             "the catalog will be supplemented when an H scene becomes available.");
                     }
                 }
@@ -273,10 +273,21 @@ namespace AutoKiss
         {
             switch (modeIndex)
             {
-                case 0: return "Aibu";
-                case 1: return "Houshi";
-                case 2: return "Sonyu";
+                case 0: return "Aibu (Tease)";
+                case 1: return "Houshi (Serv)";
+                case 2: return "Sonyu (Insert)";
                 default: return "Mode " + modeIndex;
+            }
+        }
+
+        internal static bool HasConcreteEntries
+        {
+            get
+            {
+                lock (Sync)
+                {
+                    return Names.Count > 0;
+                }
             }
         }
 
@@ -714,7 +725,7 @@ namespace AutoKiss
             }
             if (loaded > 0 && log != null)
             {
-                log.LogInfo("AutoKiss H-position catalog: restored " + loaded +
+                log.LogInfo("AutoHSetup H-position catalog: restored " + loaded +
                     " cached entries from " + Path.GetFileName(path) + ".");
             }
         }
@@ -750,7 +761,7 @@ namespace AutoKiss
                 }
                 using (StreamWriter writer = new StreamWriter(path, false, new UTF8Encoding(false)))
                 {
-                    writer.WriteLine("# AutoKiss H-position catalog cache v1");
+                    writer.WriteLine("# AutoHSetup H-position catalog cache v1");
                     for (int i = 0; i < entries.Count; i++)
                     {
                         KeyValuePair<string, string> entry = entries[i];
@@ -764,7 +775,7 @@ namespace AutoKiss
                 }
                 if (log != null)
                 {
-                    log.LogInfo("AutoKiss H-position catalog: cached " + entries.Count +
+                    log.LogInfo("AutoHSetup H-position catalog: cached " + entries.Count +
                         " entries for future launches.");
                 }
             }
@@ -808,7 +819,7 @@ namespace AutoKiss
         {
             if (log != null)
             {
-                log.LogWarning("AutoKiss H-position catalog: " + message);
+                log.LogWarning("AutoHSetup H-position catalog: " + message);
             }
         }
     }
@@ -827,21 +838,25 @@ namespace AutoKiss
                 return;
             }
 
-            HPositionInfo[] positions = HPositionCatalog.Snapshot(log);
+            HPositionCatalog.EnsureGameCatalogLoaded(log);
+            bool opening = false;
             string current = HPositionCatalog.Describe(target.Value, log);
 
             if (GUILayout.Button((_expanded ? "▲ " : "▼ ") + current, GUILayout.ExpandWidth(true)))
             {
                 _expanded = !_expanded;
-                if (_expanded)
-                {
-                    _page = FindPage(positions, target.Value);
-                }
+                opening = _expanded;
             }
 
             if (!_expanded)
             {
                 return;
+            }
+
+            HPositionInfo[] positions = HPositionCatalog.Snapshot(log);
+            if (opening)
+            {
+                _page = FindPage(positions, target.Value);
             }
 
             int pageCount = Math.Max(1, (positions.Length + PageSize - 1) / PageSize);
@@ -869,7 +884,7 @@ namespace AutoKiss
 
             if (_expanded && positions.Length <= 1 && !HPositionCatalog.GameCatalogLoaded)
             {
-                GUILayout.Label("Position catalog is not available yet. Enter an H scene once to discover it; AutoKiss will cache the catalog for future launches.");
+                GUILayout.Label("Position catalog is not available yet. Enter an H scene once to discover it; AutoHSetup will cache the catalog for future launches.");
             }
 
             if (_expanded && HPositionCatalog.CurrentAvailabilityKnown)

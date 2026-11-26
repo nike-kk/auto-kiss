@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using BepInEx.Logging;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace AutoKiss
 {
@@ -19,12 +20,9 @@ namespace AutoKiss
         private readonly DesktopCameraResolver _cameraResolver;
         private readonly ProximityCalculator _proximityCalculator;
         private readonly InputUiGate _inputUiGate;
-        private readonly HSceneFlowController _hSceneFlow;
-        private readonly HSceneFlowOverlay _hSceneFlowOverlay;
         private readonly PreHSettingsPanel _preHSettingsPanel;
         private readonly CompatibilityManager _compatibility;
         private readonly ProximityKissController _kissController;
-        private readonly VisualEnhancementDriver _visualDriver;
         private readonly DebugOverlay _overlay;
 
         private float _sceneScanTimer;
@@ -42,12 +40,15 @@ namespace AutoKiss
         private List<FemaleTarget> _targets = new List<FemaleTarget>();
         private DiagnosticSample _sample;
         private string _lastSceneName = "";
+        private bool _activeSceneChanged;
+        private bool _sceneTopologyChanged;
         private string _lastCameraIdentity = "";
         private string _lastTargetIdentity = "";
         private bool _overlayVisible;
         private bool _inputUiWasBlocking;
         private bool _externalInputUiWasBlocking;
         private bool _disposed;
+        private bool _masterWasDisabled;
 
         internal AutoKissSession(PluginConfig config, ManualLogSource log)
         {
@@ -58,17 +59,17 @@ namespace AutoKiss
             _cameraResolver = new DesktopCameraResolver(log);
             _proximityCalculator = new ProximityCalculator();
             _inputUiGate = new InputUiGate();
-            _hSceneFlow = new HSceneFlowController(config, log);
-            _hSceneFlowOverlay = new HSceneFlowOverlay(config);
             _preHSettingsPanel = new PreHSettingsPanel(config, log);
             _compatibility = new CompatibilityManager(config, log);
-            _kissController = new ProximityKissController(config, log, _compatibility);
-            _visualDriver = new VisualEnhancementDriver(config, log);
+            _kissController = new ProximityKissController(config, log);
             _overlay = new DebugOverlay();
             _overlayVisible = config.DebugMode.Value && config.Overlay.Value;
             config.DebugMode.SettingChanged += OnDebugSettingsChanged;
             config.Overlay.SettingChanged += OnDebugSettingsChanged;
             _sample = DiagnosticSample.Empty;
+            SceneManager.activeSceneChanged += OnActiveSceneChanged;
+            SceneManager.sceneLoaded += OnSceneLoaded;
+            SceneManager.sceneUnloaded += OnSceneUnloaded;
         }
 
         // Runs the normal-frame pipeline. Expensive Unity-wide discovery is front-loaded when an
@@ -85,11 +86,26 @@ namespace AutoKiss
             if (!_config.Enabled.Value)
             {
                 _kissController.Tick(false, false, DiagnosticSample.Empty, deltaTime);
-                ResetRuntimeState(false);
+                if (!_masterWasDisabled)
+                {
+                    ResetRuntimeState(false);
+                    _preHSettingsPanel.ResetSurface();
+                    _masterWasDisabled = true;
+                }
                 return;
             }
-
-            HandleHotkeys();
+            _masterWasDisabled = false;
+            RefreshSceneInvalidation();
+            // A detected VR scene may have left while automatic actions are disabled.
+            // Revalidate before input processing so the desktop panel can become usable again.
+            if (_isVrScene && _sceneScanTimer <= 0f)
+            {
+                RefreshSceneAndTargets(false);
+                if (_isVrScene)
+                {
+                    _sceneScanTimer = Mathf.Max(0.10f, _config.ScanIntervalSeconds.Value);
+                }
+            }
 
             // Settings UIs own cursor/keyboard interaction. Entering either Configuration Manager
             // or the game's own Config scene releases an AutoKiss-owned action, then suppresses new
@@ -97,8 +113,17 @@ namespace AutoKiss
             string inputUiReason;
             bool externalInputUiBlocked = _inputUiGate.IsBlocked(deltaTime, out inputUiReason);
             _externalInputUiWasBlocking = externalInputUiBlocked;
+            _preHSettingsPanel.RefreshSurface();
+            if (externalInputUiBlocked)
+            {
+                _preHSettingsPanel.CancelShortcutCapture();
+            }
+            else
+            {
+                HandleHotkeys();
+            }
 
-            bool inGamePanelOwnsPointer = _preHSettingsPanel.IsPointerBlocking;
+            bool inGamePanelOwnsPointer = !externalInputUiBlocked && !_isVrScene && _preHSettingsPanel.IsPointerBlocking;
             if (inGamePanelOwnsPointer)
             {
                 // Keep clicks intended for the in-game panel away from the game's own controls,
@@ -126,29 +151,11 @@ namespace AutoKiss
                 (_overlayVisible || _config.LogSamples.Value);
             bool kissNeedsRuntimeData = diagnosticsNeedRuntimeData ||
                 _kissController.RuntimeEnabled || _kissController.ActionActive;
-            bool needsRuntimeData = kissNeedsRuntimeData || _hSceneFlow.RuntimeEnabled;
-
-            string sceneName = RuntimeUtil.GetActiveSceneName();
-            if (!String.Equals(sceneName, _lastSceneName, StringComparison.Ordinal))
-            {
-                _lastSceneName = sceneName;
-                _sceneScanTimer = 0f;
-                _cameraScanTimer = 0f;
-                _hSceneDetector.Invalidate();
-                _hSceneFlow.Invalidate();
-                _femaleResolver.Invalidate();
-                _cameraResolver.Invalidate();
-                _targets.Clear();
-                _target = null;
-                _lastTargetIdentity = "";
-                _lastCameraIdentity = "";
-                _targetWarmupScansRemaining = 0;
-            }
 
             // With automatic kissing disabled and no active manual action/diagnostics, keep the
             // plugin resident but do no scene-wide polling at all. A manual debug kiss performs an
             // explicit one-shot H-scene check in HandleHotkeys().
-            if (!needsRuntimeData)
+            if (!kissNeedsRuntimeData)
             {
                 _sample = DiagnosticSample.Empty;
                 _kissController.Tick(_isHScene, _isVrScene, _sample, deltaTime);
@@ -168,52 +175,8 @@ namespace AutoKiss
                 return;
             }
 
-            // H-scene flow automation is independent from kiss enablement. Requests wait until the
-            // actual H-scene runtime is ready; any plugin-owned kiss is released before the game
-            // receives a location/position change request.
-            string flowRequestReason;
-            // Flow automation may pause while the user is editing its settings, but that pause is
-            // intentionally separate from AutoKiss input suppression above.
-            bool flowInputUiBlocked = externalInputUiBlocked || inGamePanelOwnsPointer;
-            HSceneFlowRequestKind flowRequest = _hSceneFlow.Tick(
-                true, false, flowInputUiBlocked, deltaTime, out flowRequestReason);
-            if (flowRequest != HSceneFlowRequestKind.None)
-            {
-                if (_kissController.ActionActive)
-                {
-                    _kissController.ForceStop("H-scene flow transition: " + flowRequestReason);
-                }
+            _compatibility.Tick(deltaTime);
 
-                string flowResult;
-                if (_hSceneFlow.ExecuteRequest(flowRequest, flowRequestReason, out flowResult))
-                {
-                    // Force prompt validation after the game's location/animation change instead
-                    // of waiting for stale scan timers.
-                    _sceneScanTimer = 0f;
-                    _cameraScanTimer = 0f;
-                    _femaleResolver.Invalidate();
-                    _proximityCalculator.Reset();
-                }
-            }
-
-            bool flowSuppressesKiss = _hSceneFlow.SuppressAutomaticKissStart;
-            _kissController.SetAutomaticStartSuppressed(
-                inputUiBlocked || flowSuppressesKiss,
-                inputUiBlocked
-                    ? inputUiReason + "; automatic kiss start deferred"
-                    : (flowSuppressesKiss ? "H-scene flow transition is settling" : ""));
-
-            // When only H-scene flow automation is enabled, stop here. This preserves the v0.1.2
-            // performance rule: do not resolve cameras/female targets unless kiss or diagnostics
-            // actually consume them.
-            if (!kissNeedsRuntimeData)
-            {
-                _sample = DiagnosticSample.Empty;
-                _kissController.Tick(true, false, _sample, deltaTime);
-                return;
-            }
-
-            _compatibility.Tick(deltaTime, _isVrScene);
 
             // Character discovery is performed only by the throttled scene/target refresh above.
             // If targets are temporarily missing or invalid, wait for the next refresh instead of
@@ -246,8 +209,7 @@ namespace AutoKiss
             }
 
             // AlwaysKiss does not consume spatial samples. Keep them available only when debug
-            // diagnostics explicitly need distance/viewport data; gaze effects use camera/target
-            // references directly and do not require ProximityCalculator output.
+            // diagnostics explicitly need distance/viewport data.
             if (_kissController.AlwaysKissRuntimeEnabled && !diagnosticsNeedRuntimeData)
             {
                 _sample = DiagnosticSample.Empty;
@@ -272,27 +234,9 @@ namespace AutoKiss
         }
 
 
-        // Applies optional gaze/eye work after ordinary game animation has updated for the frame.
-        internal void LateTick(float deltaTime)
-        {
-            if (_disposed)
-            {
-                return;
-            }
-
-            _visualDriver.LateTick(
-                _config.Enabled.Value && _isHScene,
-                _isVrScene,
-                _kissController.ActionActive,
-                _kissController.Compatibility,
-                _camera,
-                _target,
-                deltaTime);
-        }
-
         internal void DrawOverlay()
         {
-            if (_disposed || !_config.Enabled.Value)
+            if (_disposed || !_config.Enabled.Value || _isVrScene)
             {
                 return;
             }
@@ -303,9 +247,6 @@ namespace AutoKiss
             {
                 _preHSettingsPanel.Draw();
             }
-
-            // Flow feedback is user-facing and independent from Debug Mode.
-            _hSceneFlowOverlay.Draw(_hSceneFlow);
 
             if (_config.DebugMode.Value && _overlayVisible)
             {
@@ -321,16 +262,60 @@ namespace AutoKiss
             }
 
             _disposed = true;
+            SceneManager.activeSceneChanged -= OnActiveSceneChanged;
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+            SceneManager.sceneUnloaded -= OnSceneUnloaded;
             _config.DebugMode.SettingChanged -= OnDebugSettingsChanged;
             _config.Overlay.SettingChanged -= OnDebugSettingsChanged;
-            _visualDriver.Dispose();
             _preHSettingsPanel.Dispose();
-            _hSceneFlow.Dispose();
             _kissController.Dispose();
             _overlay.Dispose();
             ResetRuntimeState(false);
         }
 
+
+        private void OnActiveSceneChanged(Scene previous, Scene next)
+        {
+            _activeSceneChanged = true;
+        }
+
+        private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            _sceneTopologyChanged = true;
+        }
+
+        private void OnSceneUnloaded(Scene scene)
+        {
+            _sceneTopologyChanged = true;
+        }
+
+        private void RefreshSceneInvalidation()
+        {
+            string sceneName = RuntimeUtil.GetActiveSceneName();
+            if (_activeSceneChanged || !String.Equals(sceneName, _lastSceneName, StringComparison.Ordinal))
+            {
+                _activeSceneChanged = false;
+                _sceneTopologyChanged = false;
+                _lastSceneName = sceneName;
+                _sceneScanTimer = 0f;
+                _cameraScanTimer = 0f;
+                _hSceneDetector.Invalidate();
+                _femaleResolver.Invalidate();
+                _cameraResolver.Invalidate();
+                _targets.Clear();
+                _target = null;
+                _lastTargetIdentity = "";
+                _lastCameraIdentity = "";
+                _targetWarmupScansRemaining = 0;
+            }
+
+            if (_sceneTopologyChanged)
+            {
+                _sceneTopologyChanged = false;
+                _hSceneDetector.Invalidate();
+                _sceneScanTimer = 0f;
+            }
+        }
 
         private void OnDebugSettingsChanged(object sender, EventArgs eventArgs)
         {
@@ -340,9 +325,19 @@ namespace AutoKiss
 
         private void HandleHotkeys()
         {
+            if (_isVrScene)
+            {
+                return;
+            }
+
             // Shortcut capture inside the in-game settings panel owns keyboard input for this frame.
             // This prevents the newly pressed key from also triggering an existing runtime shortcut.
             if (_preHSettingsPanel.IsCapturingShortcut)
+            {
+                return;
+            }
+
+            if (_preHSettingsPanel.TryToggleFromShortcut())
             {
                 return;
             }
@@ -351,6 +346,7 @@ namespace AutoKiss
             {
                 _overlayVisible = !_overlayVisible;
                 _log.LogInfo("AutoKiss diagnostic overlay: " + (_overlayVisible ? "ON" : "OFF"));
+                return;
             }
 
             if (!_config.DebugMode.Value)
@@ -368,6 +364,7 @@ namespace AutoKiss
                     _sceneScanTimer = 0f;
                     _cameraScanTimer = 0f;
                 }
+                return;
             }
 
             if (_config.ToggleAlwaysKissKey.Value.IsDown())
@@ -379,6 +376,7 @@ namespace AutoKiss
                     _sceneScanTimer = 0f;
                     _cameraScanTimer = 0f;
                 }
+                return;
             }
 
             if (_config.ToggleAibuKissModeKey.Value.IsDown())
@@ -386,11 +384,13 @@ namespace AutoKiss
                 _config.UseAibuKissMode.Value = !_config.UseAibuKissMode.Value;
                 _log.LogInfo("AutoKiss dedicated Aibu kiss mode: " +
                     (_config.UseAibuKissMode.Value ? "ON" : "OFF"));
+                return;
             }
 
             if (_config.DebugMode.Value && _config.CycleTargetKey.Value.IsDown())
             {
                 _femaleResolver.CycleSelection();
+                return;
             }
 
             if (_config.DebugMode.Value && _config.Enabled.Value && _config.ManualKissKey.Value.IsDown())
@@ -415,15 +415,6 @@ namespace AutoKiss
             _isHScene = detection.IsHScene;
             _isVrScene = detection.IsVrScene;
             _hControllerName = detection.ControllerIdentity;
-            if (_isHScene && !_isVrScene)
-            {
-                _hSceneFlow.Bind(detection.Controller);
-            }
-            else
-            {
-                _hSceneFlow.Invalidate();
-            }
-
             bool enteredDesktopHScene = _isHScene && !_isVrScene && (!wasHScene || wasVrScene);
             if (enteredDesktopHScene)
             {
@@ -590,11 +581,15 @@ namespace AutoKiss
             _proximityCalculator.Reset();
             if (!preserveHState)
             {
+                _sceneScanTimer = 0f;
+                _cameraScanTimer = 0f;
+                _sampleLogTimer = 0f;
+                _inputUiWasBlocking = false;
+                _externalInputUiWasBlocking = false;
                 _isHScene = false;
                 _isVrScene = false;
                 _hControllerName = "-";
                 _hSceneDetector.Invalidate();
-                _hSceneFlow.Invalidate();
             }
         }
 
@@ -618,7 +613,6 @@ namespace AutoKiss
             state.ReferenceFov = _config.ReferenceFov.Value;
             state.Kiss = _kissController.CreateState();
             state.Compatibility = _compatibility.State;
-            state.Visual = _visualDriver.CreateState();
             return state;
         }
 

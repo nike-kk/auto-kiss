@@ -1,4 +1,4 @@
-// AutoKiss Flow source file: HSceneTransitionBridge.cs
+// AutoHSetup source file: HSceneTransitionBridge.cs
 // Purpose: Resolves initial H-position and delayed Sonyu candidates and asks vanilla HSceneProc to change to them.
 // Notes: Reflection is cached per HSceneProc. Runtime animation changes are queued through HFlag.selectAnimationListInfo.
 
@@ -68,7 +68,7 @@ namespace AutoKiss
         // H-scene flow requests are deferred until the actual H characters, animation catalogs,
         // HFlag, and current animation are all initialized. This avoids treating an early null as a
         // permanent failure during scene startup.
-        internal bool IsReadyForFlow
+        internal bool IsReadyForSetup
         {
             get
             {
@@ -149,7 +149,7 @@ namespace AutoKiss
                 HPositionCatalog.CaptureFromHSceneProc(_hSceneProc);
                 if (_log != null)
                 {
-                    _log.LogInfo("AutoKiss Flow H-scene transition bridge bound: " + Status);
+                    _log.LogInfo("AutoHSetup H-scene transition bridge bound: " + Status);
                 }
             }
         }
@@ -280,7 +280,7 @@ namespace AutoKiss
 #endif
 
             bool fallbackUsed;
-            object target = ResolveInitialTarget(true, out fallbackUsed);
+            object target = ResolveInitialTarget(out fallbackUsed);
             if (target == null)
             {
                 if (_config.InitialHPositionFallback.Value == InitialHPositionFallback.GameDefault)
@@ -324,7 +324,7 @@ namespace AutoKiss
                 return true;
             }
 #endif
-            if (ResolveSonyuTarget(true, true) == null)
+            if (ResolveSonyuTarget(true) == null)
             {
                 reason = "no usable Sonyu animation is available in the current H context";
                 return false;
@@ -352,8 +352,8 @@ namespace AutoKiss
             }
 #endif
 
-            object preferredTarget = ResolveSonyuTarget(true, false);
-            object target = ResolveSonyuTarget(true, true);
+            object preferredTarget = ResolveSonyuTarget(false);
+            object target = ResolveSonyuTarget(true);
             if (target == null)
             {
                 reason = "Sonyu target resolution failed";
@@ -368,12 +368,6 @@ namespace AutoKiss
                     " is unavailable at the current H point; fallback selected ")
                 : "selected Sonyu position ";
             return QueueAnimationChange(target, prefix + label, out reason);
-        }
-
-        internal string DescribePreferredSonyuTarget()
-        {
-            object target = ResolveSonyuTarget(true, true);
-            return target == null ? "unresolved" : DescribeAnimation(target);
         }
 
         public void Dispose()
@@ -405,7 +399,7 @@ namespace AutoKiss
                 reason = "queued vanilla position change: " + description;
                 if (_log != null)
                 {
-                    _log.LogInfo("AutoKiss Flow " + reason);
+                    _log.LogInfo("AutoHSetup " + reason);
                 }
                 return true;
             }
@@ -422,7 +416,7 @@ namespace AutoKiss
                 reason = "invoked vanilla position change: " + description;
                 if (_log != null)
                 {
-                    _log.LogInfo("AutoKiss Flow " + reason);
+                    _log.LogInfo("AutoHSetup " + reason);
                 }
                 return true;
             }
@@ -439,7 +433,7 @@ namespace AutoKiss
             }
         }
 
-        private object ResolveInitialTarget(bool allowConfiguredFallback, out bool fallbackUsed)
+        private object ResolveInitialTarget(out bool fallbackUsed)
         {
             fallbackUsed = false;
             if (_hSceneProc == null)
@@ -467,8 +461,7 @@ namespace AutoKiss
                 return selected;
             }
 
-            if (allowConfiguredFallback &&
-                _config.InitialHPositionFallback.Value == InitialHPositionFallback.FirstAvailableSameMode)
+            if (_config.InitialHPositionFallback.Value == InitialHPositionFallback.FirstAvailableSameMode)
             {
                 fallbackUsed = true;
                 return FirstNonNull(list);
@@ -476,7 +469,7 @@ namespace AutoKiss
             return null;
         }
 
-        private object ResolveSonyuTarget(bool respectTargetPreference, bool allowConfiguredFallback)
+        private object ResolveSonyuTarget(bool allowConfiguredFallback)
         {
             if (_hSceneProc == null)
             {
@@ -490,8 +483,7 @@ namespace AutoKiss
                 return null;
             }
 
-            if (!respectTargetPreference ||
-                _config.SonyuTargetPosition.Value == SonyuPositionCatalog.FirstAvailableId)
+            if (_config.SonyuTargetPosition.Value == SonyuPositionCatalog.FirstAvailableId)
             {
                 return FirstNonNull(sonyu);
             }

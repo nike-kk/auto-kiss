@@ -39,3 +39,7 @@ TestResults/
 *.bak
 .DS_Store
 Thumbs.db
+
+# Python development test caches
+__pycache__/
+*.pyc

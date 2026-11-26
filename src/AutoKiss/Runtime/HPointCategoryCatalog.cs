@@ -1,4 +1,4 @@
-// AutoKiss source file: HPointCategoryCatalog.cs
+// AutoHSetup source file: HPointCategoryCatalog.cs
 // Purpose: Resolves user-friendly H-point category names such as Standing or Laying to vanilla category IDs.
 // Notes: The source of truth for semantic categories is the game's HPointToggle list. The separate two-digit location number is a physical-point ordinal and is not resolved here.
 
@@ -11,11 +11,11 @@ namespace AutoKiss
 {
     internal static class HPointCategoryCatalog
     {
-        internal const string DefaultUiValue = "Standing";
+        internal const string DefaultUiValue = "Laying";
         internal const string DefaultNumberUiValue = "00";
 
         // HPointMove uses semantic categories such as 寝/立ち/壁 to filter the available physical
-        // H points. AutoKiss Flow exposes those categories here and keeps the displayed two-digit
+        // H points. AutoHSetup exposes those categories here and keeps the displayed two-digit
         // point ordinal as a separate selector.
         internal static readonly string[] NamedUiValues = new string[]
         {
@@ -229,7 +229,7 @@ namespace AutoKiss
                 }
                 if (log != null)
                 {
-                    log.LogInfo("AutoKiss Flow H-point category catalog: loaded " +
+                    log.LogInfo("AutoHSetup H-point category catalog: loaded " +
                         loadedNames.Count + " HPointToggle labels from the running game.");
                 }
             }
@@ -237,7 +237,7 @@ namespace AutoKiss
             {
                 if (log != null)
                 {
-                    log.LogWarning("AutoKiss Flow H-point category catalog could not be loaded: " +
+                    log.LogWarning("AutoHSetup H-point category catalog could not be loaded: " +
                         ex.GetType().Name + ": " + ex.Message);
                 }
             }

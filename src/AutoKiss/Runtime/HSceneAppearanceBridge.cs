@@ -1,4 +1,4 @@
-﻿// AutoKiss Flow source file: HSceneAppearanceBridge.cs
+// AutoHSetup source file: HSceneAppearanceBridge.cs
 // Purpose: Applies the configured initial clothing preset to the fully created primary H-scene female.
 // Notes: Clothing is applied after the actual ChaControl and its clothing-state metadata are loaded.
 //        Coordinate/card data is never modified.
@@ -7,7 +7,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
-using BepInEx.Logging;
 using UnityEngine;
 
 namespace AutoKiss
@@ -23,14 +22,12 @@ namespace AutoKiss
         };
 
         private readonly PluginConfig _config;
-        private readonly ManualLogSource _log;
         private object _hSceneProc;
         private bool _disposed;
 
-        internal HSceneAppearanceBridge(PluginConfig config, ManualLogSource log)
+        internal HSceneAppearanceBridge(PluginConfig config)
         {
             _config = config;
-            _log = log;
         }
 
         internal bool ShouldApplyInitialAppearance
@@ -119,7 +116,6 @@ namespace AutoKiss
             }
 
             InitialFemaleClothesState[] requests = BuildRequestedStates(preset);
-            List<string> diagnostics = _config.DebugMode.Value ? new List<string>() : null;
             int applied = 0;
             int normalized = 0;
             int skipped = 0;
@@ -129,24 +125,14 @@ namespace AutoKiss
                 InitialFemaleClothesState request = requests[slot];
                 if (request == InitialFemaleClothesState.GameDefault)
                 {
-                    if (diagnostics != null)
-                    {
-                        diagnostics.Add(SlotNames[slot] + ": GameDefault");
-                    }
                     continue;
                 }
 
                 int requested = (int)request;
-                string available;
-                int resolved = ResolveSupportedClothesState(chaCtrl, slot, requested, out available);
+                int resolved = ResolveSupportedClothesState(chaCtrl, slot, requested);
                 if (resolved < 0)
                 {
                     skipped++;
-                    if (diagnostics != null)
-                    {
-                        diagnostics.Add(SlotNames[slot] + ": requested=" + requested +
-                            " available=" + available + " skipped(no item/state)");
-                    }
                     continue;
                 }
                 if (resolved != requested)
@@ -173,11 +159,6 @@ namespace AutoKiss
 
                 SyncHSceneClothesState(_hSceneProc, slot, resolved);
                 applied++;
-                if (diagnostics != null)
-                {
-                    diagnostics.Add(SlotNames[slot] + ": requested=" + requested +
-                        " available=" + available + " applied=" + resolved);
-                }
             }
 
             reason = "applied initial female clothing after H character load: preset=" + preset +
@@ -185,11 +166,6 @@ namespace AutoKiss
                 (normalized > 0 ? (", normalizedUnsupportedStates=" + normalized) : "") +
                 (skipped > 0 ? (", skippedEmptySlots=" + skipped) : "");
 
-            if (diagnostics != null && _log != null)
-            {
-                _log.LogInfo("AutoKiss Flow initial clothes diagnostic:\n  " +
-                    String.Join("\n  ", diagnostics.ToArray()));
-            }
             return true;
         }
 
@@ -232,9 +208,8 @@ namespace AutoKiss
         // Prefer the smallest supported state >= requested. If none exists, use the largest
         // supported state. Empty slots/state dictionaries return -1 and are left untouched.
         private static int ResolveSupportedClothesState(
-            object chaCtrl, int slot, int requested, out string availableText)
+            object chaCtrl, int slot, int requested)
         {
-            availableText = "[]";
             IDictionary outer = ReflectionAccess.GetMemberValue(chaCtrl, "dictStateType") as IDictionary;
             if (outer == null || !outer.Contains(slot))
             {
@@ -258,8 +233,6 @@ namespace AutoKiss
                 return -1;
             }
             values.Sort();
-            availableText = "[" + String.Join(",", values.ConvertAll(
-                delegate(int value) { return value.ToString(); }).ToArray()) + "]";
 
             for (int i = 0; i < values.Count; i++)
             {

@@ -1,4 +1,4 @@
-﻿// AutoKiss source file: DebugOverlay.cs
+// AutoKiss source file: DebugOverlay.cs
 // Purpose: Renders the optional in-game diagnostics overlay used to inspect scene, distance, provider, and state-machine data.
 // Notes: Rendering is debug-only and never participates in kiss decisions.
 
@@ -26,9 +26,8 @@ namespace AutoKiss
             GUI.Box(rect, GUIContent.none, _boxStyle);
 
             GUILayout.BeginArea(new Rect(rect.x + 12f, rect.y + 8f, rect.width - 24f, rect.height - 16f));
-            GUILayout.Label("AutoKiss Flow v0.5.0 — diagnostics", _headerStyle);
+            GUILayout.Label(Plugin.PluginName + " v" + Plugin.PluginVersion + " — diagnostics", _headerStyle);
             GUILayout.Label("AlwaysKiss defaults to K; other shortcuts are unassigned. Configure diagnostic keys in Debug Mode.", _labelStyle);
-            GUILayout.Label("SensibleH activity and ownership are resolved at runtime. AutoKiss does not control tongue or FrenchKiss effects.", _labelStyle);
 
             KissRuntimeState kiss = state.Kiss ?? KissRuntimeState.Empty;
             GUILayout.Space(4f);
@@ -71,19 +70,12 @@ namespace AutoKiss
             StringBuilder builder = new StringBuilder(3100);
             DiagnosticSample sample = state.Sample ?? DiagnosticSample.Empty;
             KissRuntimeState kiss = state.Kiss ?? KissRuntimeState.Empty;
-            CompatibilityState compat = state.Compatibility ?? kiss.Compatibility ?? CompatibilityState.Empty;
-            VisualEnhancementState visual = state.Visual ?? VisualEnhancementState.Empty;
+            CompatibilityState compat = state.Compatibility ?? CompatibilityState.Empty;
             Camera camera = state.Camera;
 
             Line(builder, "Scene", Safe(state.SceneName));
             Line(builder, "H controller", Safe(state.HControllerIdentity));
             Line(builder, "Action bridge", Safe(kiss.BridgeStatus));
-            Line(builder, "Active kiss engine", Safe(kiss.ActiveKissEngineProvider));
-            Line(builder, "Resolved kiss engine", compat.KissEngineProvider + " | " + Safe(compat.KissEngineProviderReason));
-            Line(builder, "Resolved gaze provider", compat.GazeProvider + " | " + Safe(compat.GazeProviderReason));
-            Line(builder, "SensibleH", Safe(compat.SensibleHState));
-            Line(builder, "SensibleH capabilities", "kiss=" + compat.SensibleHKissAvailable +
-                " eyeNeck=" + compat.SensibleHEyeNeckEnabled + " french=" + Safe(compat.SensibleHFrenchKissState));
             Line(builder, "CyuNoVR", Safe(compat.CyuNoVRState));
             Line(builder, "Compatibility warning", Safe(compat.Warning));
             Line(builder, "Finish policy", Safe(kiss.FinishPolicy));
@@ -98,13 +90,6 @@ namespace AutoKiss
             Line(builder, "Captured Aibu", Safe(kiss.AibuContext) + "  priorIndex=" + kiss.PreviousActionUseItem);
             Line(builder, "Timers cand/exit/cool", F(kiss.CandidateSeconds) + " / " +
                 F(kiss.ExitInvalidSeconds) + " / " + F(kiss.CooldownSeconds) + " s");
-            Line(builder, "Visual enhancements", (visual.Active ? "active" : "inactive") +
-                " enabled=" + visual.Enabled + " provider=" + Safe(visual.Provider));
-            Line(builder, "Visual ownership", "AutoKiss=" + visual.OwnedByAutoKiss +
-                " neck=" + visual.NeckLookAvailable + " eyes=" + visual.EyeLookAvailable +
-                " openness=" + visual.EyeOpennessOwned + " intensity=" + F(visual.Intensity));
-            Line(builder, "Visual status", Safe(visual.Status));
-
             Line(builder, "Camera", camera == null ? "NOT RESOLVED" : RuntimeUtil.CameraIdentity(camera));
             Line(builder, "Camera candidates", state.CameraCandidateCount + "  " + Safe(state.CameraCandidateSummary));
             Line(builder, "Camera selection", Safe(state.CameraSelectionReason));

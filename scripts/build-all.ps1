@@ -1,20 +1,23 @@
-﻿# Builds the KK and KKS AutoKiss Flow release archives and writes SHA-256 checksums.
+# Builds all four edition/game release archives and writes SHA-256 checksums.
 
 [CmdletBinding()]
 param(
     [string]$KKGameRoot,
     [string]$KKSGameRoot,
 
-    [ValidateSet('Debug', 'Release')]
-    [string]$Configuration = 'Release',
-
     [string]$MSBuild
 )
 
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$buildScript = Join-Path $root 'build.ps1'
+$root = Split-Path -Parent $PSScriptRoot
+$buildScript = Join-Path $PSScriptRoot 'build.ps1'
 $localDependencies = Join-Path $root '.dependencies'
+
+# A previous completion marker must not survive a failed matrix build.
+$checksumPath = Join-Path $root 'dist\SHA256SUMS.txt'
+if (Test-Path $checksumPath) {
+    Remove-Item -Force $checksumPath
+}
 
 # Resolve omitted roots from the local private reference directory.
 if ([String]::IsNullOrWhiteSpace($KKGameRoot) -and (Test-Path $localDependencies)) {
@@ -31,17 +34,17 @@ if ([String]::IsNullOrWhiteSpace($KKSGameRoot)) {
     throw 'KKS reference root is missing. Pass -KKSGameRoot or create .dependencies.'
 }
 
-# Build each target independently because their Unity versions and target frameworks differ.
-& $buildScript -Target KK -GameRoot $KKGameRoot -Configuration $Configuration -MSBuild $MSBuild
-& $buildScript -Target KKS -GameRoot $KKSGameRoot -Configuration $Configuration -MSBuild $MSBuild
+# Build both editions for each game independently.
+$releaseFiles = foreach ($product in @('AutoKiss', 'AutoHSetup')) {
+    & $buildScript -Product $product -Target KK -GameRoot $KKGameRoot -MSBuild $MSBuild
+    & $buildScript -Product $product -Target KKS -GameRoot $KKSGameRoot -MSBuild $MSBuild
+}
 
-$releaseFiles = @(
-    (Join-Path $root 'dist\AutoKissFlow_v0.5.0_KK.zip'),
-    (Join-Path $root 'dist\AutoKissFlow_v0.5.0_KKS.zip')
-)
+if (@($releaseFiles).Count -ne 4 -or @($releaseFiles | Select-Object -Unique).Count -ne 4) {
+    throw 'Expected four distinct edition/game archives.'
+}
 
-# Generate checksums only after both release archives exist.
-$checksumPath = Join-Path $root 'dist\SHA256SUMS.txt'
+# Generate checksums only after all four release archives exist.
 $lines = foreach ($file in $releaseFiles) {
     if (-not (Test-Path $file)) {
         throw "Expected release file was not produced: $file"

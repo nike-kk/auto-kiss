@@ -1,6 +1,6 @@
 // AutoKiss source file: KissRuntimeState.cs
-// Purpose: Stores the read-only status snapshot produced by the proximity controller for diagnostics and visual effects.
-// Notes: This snapshot is read-only from the perspective of diagnostics and visual helpers.
+// Purpose: Stores the read-only status snapshot produced by the proximity controller for diagnostics.
+// Notes: This snapshot is read-only from the perspective of diagnostics.
 
 namespace AutoKiss
 {
@@ -14,8 +14,6 @@ namespace AutoKiss
         internal bool UseAibuKissMode;
         internal bool ActionActive;
         internal bool BridgeReady;
-        internal string ActiveKissEngineProvider = "AutoKiss";
-        internal CompatibilityState Compatibility = CompatibilityState.Empty;
         internal string State = "Disabled";
         internal string Decision = "-";
         internal string BridgeStatus = "not resolved";

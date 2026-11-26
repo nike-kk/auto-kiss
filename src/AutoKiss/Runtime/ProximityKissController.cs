@@ -25,6 +25,7 @@ namespace AutoKiss
         private string _decision = "not in H scene";
         private string _activeAnimation = "-";
         private int _activeContextRevision;
+        private int _nativeReentryContextRevision = -1;
         private int _startCount;
         private float _activeSeconds;
         private float _effectiveDistance;
@@ -32,11 +33,11 @@ namespace AutoKiss
         private bool _automaticStartSuppressed;
         private string _automaticStartSuppressionReason = "automatic kiss start temporarily deferred";
 
-        internal ProximityKissController(PluginConfig config, ManualLogSource log, CompatibilityManager compatibility)
+        internal ProximityKissController(PluginConfig config, ManualLogSource log)
         {
             _config = config;
             _log = log;
-            _bridge = new StandardKissBridge(config, log, compatibility);
+            _bridge = new StandardKissBridge(config, log);
             _runtimeEnabled = config.AutoKissEnabled.Value;
             config.AutoKissEnabled.SettingChanged += OnConfiguredRuntimeChanged;
             config.AlwaysKiss.SettingChanged += OnAlwaysKissChanged;
@@ -56,11 +57,6 @@ namespace AutoKiss
         internal bool AlwaysKissRuntimeEnabled
         {
             get { return _runtimeEnabled && _config.AlwaysKiss.Value; }
-        }
-
-        internal CompatibilityState Compatibility
-        {
-            get { return _bridge.Compatibility; }
         }
 
         internal object MainFemaleChaControl
@@ -147,11 +143,12 @@ namespace AutoKiss
         }
 
         // Advances the state machine for one frame. Spatial entry is evaluated before idle game-state
-        // reflection; provider/action safety is still checked before any candidate can start a kiss.
+        // reflection; action safety is still checked before any candidate can start a kiss.
         internal void Tick(bool isHScene, bool isVrScene, DiagnosticSample sample, float deltaTime)
         {
             deltaTime = Mathf.Max(0f, deltaTime);
             bool alwaysKiss = _runtimeEnabled && _config.AlwaysKiss.Value;
+            bool recoveryPendingBeforeTick = _bridge.RecoveryPending;
             bool bridgeMaintenanceTicked = _bridge.NeedsMaintenance;
             if (bridgeMaintenanceTicked)
             {
@@ -166,6 +163,7 @@ namespace AutoKiss
 
             if (!isHScene || isVrScene)
             {
+                _nativeReentryContextRevision = -1;
                 StopActive(isVrScene ? "VR scene detected" : "left H scene", false);
                 ResetCandidate();
                 _state = isVrScene ? "VR ignored" : "Waiting";
@@ -258,6 +256,11 @@ namespace AutoKiss
                 return;
             }
 
+            if (WaitForNativeReentry(sample, recoveryPendingBeforeTick))
+            {
+                return;
+            }
+
             string enterReason;
             bool enter = IsEnterCondition(sample, out enterReason);
 
@@ -303,8 +306,6 @@ namespace AutoKiss
             state.UseAibuKissMode = _config.UseAibuKissMode.Value;
             state.ActionActive = _bridge.ActionActive;
             state.BridgeReady = _bridge.IsReady;
-            state.ActiveKissEngineProvider = _bridge.ActiveKissEngineProvider;
-            state.Compatibility = _bridge.Compatibility;
             state.State = _state;
             state.Decision = _decision;
             state.BridgeStatus = _bridge.Status;
@@ -356,6 +357,7 @@ namespace AutoKiss
         {
             if (_config.AlwaysKiss.Value)
             {
+                _nativeReentryContextRevision = -1;
                 _alwaysKissRetrySeconds = 0f;
                 return;
             }
@@ -368,14 +370,14 @@ namespace AutoKiss
 
         private void OnAibuKissModeChanged(object sender, EventArgs eventArgs)
         {
+            _nativeReentryContextRevision = -1;
             if (_config.UseAibuKissMode.Value || !_bridge.ActionActive)
             {
                 return;
             }
 
             string mode = _bridge.ModeName ?? "";
-            if (mode.IndexOf("aibu", StringComparison.OrdinalIgnoreCase) >= 0 &&
-                String.Equals(_bridge.ActiveKissEngineProvider, "AutoKiss", StringComparison.OrdinalIgnoreCase))
+            if (mode.IndexOf("aibu", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 ForceStop("dedicated Aibu kiss mode disabled; releasing current Aibu kiss");
             }
@@ -497,9 +499,52 @@ namespace AutoKiss
                 : exitReason;
             if (_exitInvalidSeconds >= Mathf.Max(0f, _config.ExitGraceSeconds.Value))
             {
+                if (_bridge.NativeAibuActionActive)
+                {
+                    _nativeReentryContextRevision = _bridge.ContextRevision;
+                }
                 StopActive(exitReason, true);
                 StartCooldown();
             }
+        }
+
+        // The native camera can return inside the entry distance on release. Require a fresh
+        // outward observation after cleanup, rather than treating camera restoration as an approach.
+        private bool WaitForNativeReentry(DiagnosticSample sample, bool recoveryPendingBeforeTick)
+        {
+            if (_nativeReentryContextRevision < 0)
+            {
+                return false;
+            }
+            if (_nativeReentryContextRevision != _bridge.ContextRevision || !_bridge.NativeAibuModeEnabled)
+            {
+                _nativeReentryContextRevision = -1;
+                return false;
+            }
+
+            ResetCandidate();
+            _state = "Armed / rearm";
+            if (recoveryPendingBeforeTick || _bridge.RecoveryPending)
+            {
+                _decision = "waiting for native Aibu recovery";
+                return true;
+            }
+            if (sample == null || !sample.IsValid)
+            {
+                _decision = "waiting for a fresh valid distance";
+                return true;
+            }
+            string metric;
+            float distance = GetTriggerDistance(sample, out metric);
+            if (!IsUsableDistance(distance) || distance <= _config.StartDistance.Value)
+            {
+                _decision = "move outside StartDistance before approaching again";
+                return true;
+            }
+            _nativeReentryContextRevision = -1;
+            _state = "Armed";
+            _decision = "fresh approach rearmed";
+            return true;
         }
 
         // Entry is intentionally stricter than continuation: every spatial condition must remain

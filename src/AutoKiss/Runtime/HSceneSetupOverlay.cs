@@ -1,21 +1,21 @@
-﻿// AutoKiss source file: HSceneFlowOverlay.cs
+// AutoHSetup source file: HSceneSetupOverlay.cs
 // Purpose: Shows optional visual feedback for the active Aibu-to-Sonyu countdown.
-// Notes: The overlay owns no timing state; HSceneFlowController remains the single source of truth.
+// Notes: The overlay owns no timing state; HSceneSetupController remains the single source of truth.
 
 using UnityEngine;
 
 namespace AutoKiss
 {
-    internal sealed class HSceneFlowOverlay
+    internal sealed class HSceneSetupOverlay
     {
         private readonly PluginConfig _config;
 
-        internal HSceneFlowOverlay(PluginConfig config)
+        internal HSceneSetupOverlay(PluginConfig config)
         {
             _config = config;
         }
 
-        internal void Draw(HSceneFlowController flow)
+        internal void Draw(HSceneSetupController flow)
         {
             if (flow == null || !_config.ShowAibuToSonyuCountdown.Value || !flow.CountdownActive)
             {
@@ -37,8 +37,8 @@ namespace AutoKiss
                 style == AibuToSonyuCountdownStyle.ProgressBarAndSeconds)
             {
                 string text = paused
-                    ? ("Sonyu in " + remaining.ToString("0.0") + " s  [PAUSED]")
-                    : ("Sonyu in " + remaining.ToString("0.0") + " s");
+                    ? ("Sonyu (Insert) in " + remaining.ToString("0.0") + " s  [PAUSED]")
+                    : ("Sonyu (Insert) in " + remaining.ToString("0.0") + " s");
                 GUI.Label(new Rect(rect.x + 8f, rect.y + 5f, rect.width - 16f, 22f), text);
             }
 

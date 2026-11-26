@@ -1,6 +1,6 @@
 // AutoKiss source file: InputUiGate.cs
 // Purpose: Detects configuration UIs that should temporarily own cursor/keyboard input.
-// Notes: Configuration Manager integration is reflection-only; the game's Config scene is detected through SceneManager.
+// Notes: Configuration Manager integration resolves the public getter at runtime; the game's Config scene is detected through SceneManager.
 
 using System;
 using System.Reflection;
@@ -15,15 +15,15 @@ namespace AutoKiss
     internal sealed class InputUiGate
     {
         private const string ManagerTypeName = "ConfigurationManager.ConfigurationManager";
-        private const string LegacyManagerTypeName = "ConfigurationManager.ConfigurationManagerPlugin";
         private const string GameConfigSceneName = "Config";
         private const float ReleaseGraceSeconds = 0.25f;
 
         private UnityEngine.Object _manager;
-        private PropertyInfo _displayingWindowProperty;
+        private Func<bool> _isDisplayingWindow;
         private float _resolveRetrySeconds;
         private float _releaseGraceSeconds;
-        private string _lastImmediateReason = "settings UI is open";
+        private string _lastImmediateReason;
+        private string _releaseGraceReason;
 
         internal bool IsBlocked(float deltaTime, out string reason)
         {
@@ -33,7 +33,11 @@ namespace AutoKiss
             if (IsImmediatelyBlocked(deltaTime, out immediateReason))
             {
                 _releaseGraceSeconds = ReleaseGraceSeconds;
-                _lastImmediateReason = immediateReason;
+                if (_lastImmediateReason != immediateReason)
+                {
+                    _lastImmediateReason = immediateReason;
+                    _releaseGraceReason = "settings UI transition grace after " + immediateReason;
+                }
                 reason = immediateReason;
                 return true;
             }
@@ -41,7 +45,7 @@ namespace AutoKiss
             _releaseGraceSeconds = Mathf.Max(0f, _releaseGraceSeconds - deltaTime);
             if (_releaseGraceSeconds > 0f)
             {
-                reason = "settings UI transition grace after " + _lastImmediateReason;
+                reason = _releaseGraceReason;
                 return true;
             }
 
@@ -89,7 +93,7 @@ namespace AutoKiss
 
         private bool IsConfigurationManagerOpen(float deltaTime)
         {
-            if (_manager == null || _displayingWindowProperty == null)
+            if (_manager == null || _isDisplayingWindow == null)
             {
                 _resolveRetrySeconds = Mathf.Max(0f, _resolveRetrySeconds - deltaTime);
                 if (_resolveRetrySeconds > 0f || !TryResolveConfigurationManager())
@@ -100,8 +104,7 @@ namespace AutoKiss
 
             try
             {
-                object value = _displayingWindowProperty.GetValue(_manager, null);
-                return value is bool && (bool)value;
+                return _isDisplayingWindow();
             }
             catch
             {
@@ -112,51 +115,52 @@ namespace AutoKiss
 
         private bool TryResolveConfigurationManager()
         {
-            _resolveRetrySeconds = 1f;
+            InvalidateConfigurationManager();
 
-            Type managerType = ReflectionAccess.FindLoadedType(ManagerTypeName);
-            if (managerType == null)
-            {
-                managerType = ReflectionAccess.FindLoadedType(LegacyManagerTypeName);
-            }
-            if (managerType == null)
-            {
-                return false;
-            }
-
-            PropertyInfo displayingWindow = managerType.GetProperty(
-                "DisplayingWindow",
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            if (displayingWindow == null || displayingWindow.GetIndexParameters().Length != 0)
-            {
-                return false;
-            }
-
-            UnityEngine.Object[] managers;
             try
             {
-                managers = Resources.FindObjectsOfTypeAll(managerType);
+                Type managerType = ReflectionAccess.FindLoadedType(ManagerTypeName);
+                if (managerType == null)
+                {
+                    return false;
+                }
+
+                PropertyInfo displayingWindow = managerType.GetProperty(
+                    "DisplayingWindow", BindingFlags.Instance | BindingFlags.Public);
+                if (displayingWindow == null || displayingWindow.PropertyType != typeof(bool) ||
+                    displayingWindow.GetIndexParameters().Length != 0)
+                {
+                    return false;
+                }
+
+                MethodInfo getter = displayingWindow.GetGetMethod();
+                if (getter == null)
+                {
+                    return false;
+                }
+
+                UnityEngine.Object[] managers = Resources.FindObjectsOfTypeAll(managerType);
+                if (managers == null || managers.Length == 0 || managers[0] == null)
+                {
+                    return false;
+                }
+
+                _isDisplayingWindow = (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), managers[0], getter);
+                _manager = managers[0];
+                _resolveRetrySeconds = 0f;
+                return true;
             }
             catch
             {
+                InvalidateConfigurationManager();
                 return false;
             }
-
-            if (managers == null || managers.Length == 0 || managers[0] == null)
-            {
-                return false;
-            }
-
-            _manager = managers[0];
-            _displayingWindowProperty = displayingWindow;
-            _resolveRetrySeconds = 0f;
-            return true;
         }
 
         private void InvalidateConfigurationManager()
         {
             _manager = null;
-            _displayingWindowProperty = null;
+            _isDisplayingWindow = null;
             _resolveRetrySeconds = 1f;
         }
     }

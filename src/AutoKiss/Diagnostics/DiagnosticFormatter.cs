@@ -13,21 +13,18 @@ namespace AutoKiss
         {
             DiagnosticSample sample = state.Sample ?? DiagnosticSample.Empty;
             KissRuntimeState kiss = state.Kiss ?? KissRuntimeState.Empty;
-            CompatibilityState compatibility = state.Compatibility ?? kiss.Compatibility ?? CompatibilityState.Empty;
-            VisualEnhancementState visual = state.Visual ?? VisualEnhancementState.Empty;
 
             return string.Format(CultureInfo.InvariantCulture,
                 "AutoKiss debug | scene={0} h={1} vr={2} state={3} enabled={4} always={5} aibuMode={6} active={7} " +
-                "engine={8}/{9} gaze={10} mode={11} animation={12} world={13:0.000} optical={14:0.000} " +
-                "trigger={15:0.000} metric={16} depth={17:0.000} viewport=({18:0.000},{19:0.000}) " +
-                "look={20:0.0} face={21:0.0} finish={22} visual={23}/{24}",
+                "mode={8} animation={9} world={10:0.000} optical={11:0.000} " +
+                "trigger={12:0.000} metric={13} depth={14:0.000} viewport=({15:0.000},{16:0.000}) " +
+                "look={17:0.0} face={18:0.0} finish={19}",
                 Safe(state.SceneName), state.IsHScene, state.IsVrScene, Safe(kiss.State),
-                kiss.RuntimeEnabled, kiss.AlwaysKiss, kiss.UseAibuKissMode, kiss.ActionActive, Safe(kiss.ActiveKissEngineProvider),
-                compatibility.KissEngineProvider, compatibility.GazeProvider, Safe(kiss.ModeName),
+                kiss.RuntimeEnabled, kiss.AlwaysKiss, kiss.UseAibuKissMode, kiss.ActionActive, Safe(kiss.ModeName),
                 Safe(kiss.AnimationName), sample.WorldDistance, sample.OpticalDistance,
                 kiss.EffectiveDistance, Safe(kiss.DistanceMetric), sample.CameraDepth,
                 sample.MouthViewport.x, sample.MouthViewport.y, sample.LookAngle,
-                sample.FaceAngle, Safe(kiss.FinishGateStatus), visual.Active, Safe(visual.Provider));
+                sample.FaceAngle, Safe(kiss.FinishGateStatus));
         }
 
         private static string Safe(string value)

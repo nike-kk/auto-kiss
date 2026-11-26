@@ -7,7 +7,7 @@ using UnityEngine;
 
 namespace AutoKiss
 {
-    // Combines scene, camera, target, compatibility, kiss, and visual state for diagnostic consumers.
+    // Combines scene, camera, target, compatibility and kiss state for diagnostic consumers.
     internal sealed class DiagnosticState
     {
         internal DateTime Timestamp;
@@ -27,6 +27,5 @@ namespace AutoKiss
         internal float ReferenceFov;
         internal KissRuntimeState Kiss;
         internal CompatibilityState Compatibility;
-        internal VisualEnhancementState Visual;
     }
 }

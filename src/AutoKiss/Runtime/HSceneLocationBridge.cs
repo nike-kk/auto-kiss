@@ -1,4 +1,4 @@
-﻿// AutoKiss Flow source file: HSceneLocationBridge.cs
+// AutoHSetup source file: HSceneLocationBridge.cs
 // Purpose: Resolves H points on the active map and moves the H scene through vanilla HSceneProc.ChangeCategory.
 // Notes: InitialHLocationCategory selects the vanilla semantic HPointToggle category while
 //        InitialHLocationNumber selects a zero-based physical point within that category. A concrete
@@ -41,8 +41,6 @@ namespace AutoKiss
         private bool _kksPatchesInstalled;
         private IList _liveCloseHPoints;
         private string _liveCurrentPointName = "-";
-        private Vector3 _liveCurrentPointPosition = Vector3.zero;
-        private bool _liveSnapshotLogged;
 #endif
         private string _boundIdentity = "-";
         private bool _disposed;
@@ -86,8 +84,6 @@ namespace AutoKiss
 #if KKS
             _liveCloseHPoints = null;
             _liveCurrentPointName = "-";
-            _liveCurrentPointPosition = Vector3.zero;
-            _liveSnapshotLogged = false;
             EnsureKksNativePatches();
 #endif
             _boundIdentity = BuildIdentity(_hSceneProc);
@@ -105,8 +101,6 @@ namespace AutoKiss
 #if KKS
             _liveCloseHPoints = null;
             _liveCurrentPointName = "-";
-            _liveCurrentPointPosition = Vector3.zero;
-            _liveSnapshotLogged = false;
 #endif
             _boundIdentity = "-";
         }
@@ -336,21 +330,20 @@ namespace AutoKiss
                 if (_getCloseCategoryMethod != null)
                 {
                     HarmonyMethod postfix = new HarmonyMethod(typeof(HScenePointPatchGate), "GetCloseCategoryPostfix");
-                    HarmonyPatchCompat.Patch(_harmony, _getCloseCategoryMethod, null, postfix, null, null, null);
+                    _harmony.Patch(_getCloseCategoryMethod, null, postfix, null, null, null);
                 }
 
                 _movePointByChangeAnimMethod = FindAnyInstanceMethod(hSceneType, "MovePointByChangeAnim");
                 if (_movePointByChangeAnimMethod != null)
                 {
-                    HarmonyMethod prefix = new HarmonyMethod(typeof(HScenePointPatchGate), "MovePointByChangeAnimPrefix");
                     HarmonyMethod postfix = new HarmonyMethod(typeof(HScenePointPatchGate), "MovePointByChangeAnimPostfix");
-                    HarmonyPatchCompat.Patch(_harmony, _movePointByChangeAnimMethod, prefix, postfix, null, null, null);
+                    _harmony.Patch(_movePointByChangeAnimMethod, null, postfix, null, null, null);
                 }
 
                 _kksPatchesInstalled = _getCloseCategoryMethod != null;
                 if (_log != null)
                 {
-                    _log.LogInfo("AutoKiss Flow KKS H-point hooks: GetCloseCategory=" +
+                    _log.LogInfo("AutoHSetup KKS H-point hooks: GetCloseCategory=" +
                         (_getCloseCategoryMethod == null ? "missing" : "ready") +
                         ", MovePointByChangeAnim=" +
                         (_movePointByChangeAnimMethod == null ? "missing" : "ready"));
@@ -360,7 +353,7 @@ namespace AutoKiss
             {
                 if (_log != null)
                 {
-                    _log.LogWarning("AutoKiss Flow KKS H-point hook setup failed: " +
+                    _log.LogWarning("AutoHSetup KKS H-point hook setup failed: " +
                         ex.GetType().Name + ": " + ex.Message);
                 }
             }
@@ -382,40 +375,18 @@ namespace AutoKiss
                 }
                 CaptureKksNativePointState(hSceneProc);
                 RefreshCachedMembers();
-                LogKksNativePointSnapshot("GetCloseCategory");
             }
         }
 
-        internal void OnMovePointByChangeAnimObserved(object hSceneProc, object[] args, bool prefix)
+        internal void OnMovePointByChangeAnimObserved(object hSceneProc)
         {
             if (_disposed || hSceneProc == null || (_hSceneProc != null && !ReferenceEquals(_hSceneProc, hSceneProc)))
             {
                 return;
             }
 
-            if (!prefix)
-            {
-                CaptureKksNativePointState(hSceneProc);
-                RefreshCachedMembers();
-            }
-
-            if (_config.DebugMode.Value && _config.LogSamples.Value && _log != null)
-            {
-                string argText = "";
-                if (args != null)
-                {
-                    for (int i = 0; i < args.Length; i++)
-                    {
-                        if (i > 0) argText += ", ";
-                        object arg = args[i];
-                        argText += arg == null ? "null" : arg.GetType().Name + "=" + ReflectionAccess.NameOf(arg);
-                    }
-                }
-                _log.LogInfo("AutoKiss Flow KKS native MovePointByChangeAnim " +
-                    (prefix ? "begin" : "end") + ": args=[" + argText +
-                    "], currentPoint=" + _liveCurrentPointName +
-                    ", currentPosition=" + _liveCurrentPointPosition.ToString("F3"));
-            }
+            CaptureKksNativePointState(hSceneProc);
+            RefreshCachedMembers();
         }
 
         private bool TryApplyConfiguredLocationKks(out string reason)
@@ -569,7 +540,6 @@ namespace AutoKiss
             if (_liveCloseHPoints != null && _liveCloseHPoints.Count > 0)
             {
                 points = _liveCloseHPoints;
-                LogKksNativePointSnapshot("live field");
                 return true;
             }
 
@@ -603,12 +573,6 @@ namespace AutoKiss
             if (currentName != null)
             {
                 _liveCurrentPointName = ReflectionAccess.NameOf(currentName);
-            }
-
-            object currentPosition = ReflectionAccess.GetMemberValue(hSceneProc, "nowHpointDataPos");
-            if (currentPosition is Vector3)
-            {
-                _liveCurrentPointPosition = (Vector3)currentPosition;
             }
         }
 
@@ -656,15 +620,6 @@ namespace AutoKiss
                 categoryPoints.Add(candidate);
             }
 
-            if (_config.DebugMode.Value && _config.LogSamples.Value)
-            {
-                LogDebug("KKS InitialHLocation request: category=" + categoryLabel +
-                    ", number=" + numberLabel +
-                    ", nativeClosePoints=" + livePoints.Count +
-                    ", pointsInCategory=" + categoryPoints.Count +
-                    ", currentPoint=" + _liveCurrentPointName);
-            }
-
             if (pointOrdinal < 0 || pointOrdinal >= categoryPoints.Count)
             {
                 reason = categoryPoints.Count == 0
@@ -690,11 +645,6 @@ namespace AutoKiss
                 selected.Category = moveCategory;
             }
 
-            if (_config.DebugMode.Value && _config.LogSamples.Value)
-            {
-                LogDebug("KKS InitialHLocation selected: category=" + categoryLabel +
-                    ", number=" + numberLabel + ", target=" + selected.Label);
-            }
             return true;
         }
 
@@ -727,52 +677,6 @@ namespace AutoKiss
                 candidate.Label = HPointCategoryCatalog.Describe(sharedCategory) +
                     " (native[" + i.ToString("00") + "] " + ReadUnityName(point) + ")";
                 result.Add(candidate);
-            }
-            return result;
-        }
-
-        private void LogKksNativePointSnapshot(string source)
-        {
-            if (_liveSnapshotLogged || !_config.DebugMode.Value || !_config.LogSamples.Value || _log == null ||
-                _liveCloseHPoints == null || _liveCloseHPoints.Count == 0)
-            {
-                return;
-            }
-
-            _liveSnapshotLogged = true;
-            int mapNo = ReadInt(_map, "no");
-            _log.LogInfo("AutoKiss Flow KKS H-point snapshot: source=" + source +
-                ", map=" + mapNo +
-                ", currentPoint=" + _liveCurrentPointName +
-                ", currentPosition=" + _liveCurrentPointPosition.ToString("F3") +
-                ", closeHpointData=" + _liveCloseHPoints.Count);
-
-            int limit = Math.Min(40, _liveCloseHPoints.Count);
-            for (int i = 0; i < limit; i++)
-            {
-                object point = SafeGet(_liveCloseHPoints, i);
-                _log.LogInfo("  HPoint native[" + i.ToString("00") + "] name=" +
-                    ReadUnityName(point) + " categories=[" + FormatPointCategories(point) +
-                    "] position=" + GetPointWorldPosition(point).ToString("F3"));
-            }
-        }
-
-        private static string FormatPointCategories(object point)
-        {
-            IList categories = ReflectionAccess.GetMemberValue(point, "category", "_categorys") as IList;
-            if (categories == null || categories.Count == 0)
-            {
-                return "";
-            }
-
-            string result = "";
-            for (int i = 0; i < categories.Count; i++)
-            {
-                if (i > 0) result += ",";
-                object entry = SafeGet(categories, i);
-                object raw = ReflectionAccess.GetMemberValue(entry, "category");
-                if (raw == null) raw = entry;
-                result += ReflectionAccess.NameOf(raw);
             }
             return result;
         }
@@ -846,12 +750,6 @@ namespace AutoKiss
                 categoryPoints.Add(candidate);
             }
 
-            if (_config.DebugMode.Value && _config.LogSamples.Value)
-            {
-                LogDebug("Initial H location request: category=" + categoryLabel +
-                    ", number=" + numberLabel + ", pointsInCategory=" + categoryPoints.Count);
-            }
-
             if (pointOrdinal < 0 || pointOrdinal >= categoryPoints.Count)
             {
                 reason = categoryPoints.Count == 0
@@ -876,11 +774,6 @@ namespace AutoKiss
                 selected.Category = moveCategory;
             }
 
-            if (_config.DebugMode.Value && _config.LogSamples.Value)
-            {
-                LogDebug("Initial H location selected: category=" + categoryLabel +
-                    ", number=" + numberLabel + ", target=" + selected.Label);
-            }
             return true;
         }
 
@@ -957,24 +850,10 @@ namespace AutoKiss
                 if (requestedMoveSqr > 0.01f && actualMoveSqr < 0.0004f)
                 {
                     reason = "vanilla ChangeCategory returned without moving to " + selected.Label;
-                    if (_config.DebugMode.Value)
-                    {
-                        LogDebug("H-point move not observed: target=" + selected.Label +
-                            ", targetPosition=" + selected.Position.ToString("F3") +
-                            ", before=" + beforePosition.ToString("F3") +
-                            ", after=" + afterPosition.ToString("F3"));
-                    }
                     return false;
                 }
 
                 reason = "vanilla ChangeCategory applied " + selected.Label;
-                if (_config.DebugMode.Value)
-                {
-                    LogDebug("H-point move: target=" + selected.Label +
-                        ", targetPosition=" + selected.Position.ToString("F3") +
-                        ", before=" + beforePosition.ToString("F3") +
-                        ", after=" + afterPosition.ToString("F3"));
-                }
                 return true;
             }
             catch (TargetInvocationException ex)
@@ -993,7 +872,7 @@ namespace AutoKiss
         // HSceneProc.ChangeCategory is normally called after the vanilla HPointMove scene has saved
         // current visibility state. Calling it directly without that setup can fail immediately in
         // ReturnVisibleForHPointMove(). Recreate only the required visibility snapshot; the H scene
-        // itself is already fully loaded when AutoKiss Flow invokes this path.
+        // itself is already fully loaded when AutoHSetup invokes this path.
         private bool PrepareVanillaChangeCategoryContext(out string reason)
         {
             reason = "";
@@ -1108,29 +987,6 @@ namespace AutoKiss
             }
             numberLabel = pointOrdinal.ToString("00");
             return true;
-        }
-
-        private bool CurrentCategoryContains(int categoryId)
-        {
-            if (_categories == null)
-            {
-                return false;
-            }
-            for (int i = 0; i < _categories.Count; i++)
-            {
-                object raw = SafeGet(_categories, i);
-                object value = ReflectionAccess.GetMemberValue(raw, "category");
-                if (value == null) value = raw;
-                try
-                {
-                    if (Convert.ToInt32(value) == categoryId)
-                    {
-                        return true;
-                    }
-                }
-                catch { }
-            }
-            return false;
         }
 
         private bool CurrentCategoriesOverlap(HashSet<int> targetCategories)
@@ -1558,19 +1414,11 @@ namespace AutoKiss
             return value.GetType().FullName + "#" + unityObject.GetInstanceID();
         }
 
-        private void LogDebug(string message)
-        {
-            if (_log != null && _config.DebugMode.Value)
-            {
-                _log.LogInfo("AutoKiss Flow H-scene flow diagnostic: " + message);
-            }
-        }
-
         private void LogInfo(string message)
         {
             if (_log != null)
             {
-                _log.LogInfo("AutoKiss Flow H-scene flow: " + message);
+                _log.LogInfo("AutoHSetup H-scene flow: " + message);
             }
         }
 

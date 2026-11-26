@@ -1,5 +1,5 @@
-// AutoKiss Flow source file: PreHSettingsPanel.cs
-// Purpose: Exposes frequently changed AutoKiss Flow settings on the Free H setup screen and during non-VR H scenes.
+// product source file: PreHSettingsPanel.cs
+// Purpose: Exposes frequently changed product settings on the Free H entry screen; AutoKiss also supports non-VR H gameplay.
 // Notes: The panel edits the same BepInEx ConfigEntry values as Configuration Manager; it owns no duplicate state.
 
 using System;
@@ -19,22 +19,45 @@ namespace AutoKiss
             HScene = 2
         }
 
+#if SETUP
+        private const int WindowId = 19560814;
+#else
         private const int WindowId = 19560813;
+#endif
         private const float WindowWidth = 440f;
         private const float IconSize = 42f;
+#if SETUP
         private const int PageSize = 8;
+#endif
+#if !SETUP
+        private static readonly FinishDuringAutoKissBehavior[] FinishChoices =
+        {
+            FinishDuringAutoKissBehavior.AllowFinishAndStopKiss,
+            FinishDuringAutoKissBehavior.SuppressFinishAndKeepKiss,
+            FinishDuringAutoKissBehavior.AllowFinishAndKeepKiss,
+            FinishDuringAutoKissBehavior.RandomPerFinish
+        };
+#endif
+        private static readonly KeyboardShortcut NoShortcut = new KeyboardShortcut(KeyCode.None);
+#if !SETUP
+        private static readonly KeyboardShortcut AlwaysKissShortcut = new KeyboardShortcut(KeyCode.K);
 
+#endif
         private readonly PluginConfig _config;
         private readonly ManualLogSource _log;
         private Rect _windowRect;
         private PanelSurface _surface;
-        private bool _expanded = true;
+        private bool _expanded;
+#if SETUP
         private bool _positionExpanded;
         private int _positionPage;
         private bool _sonyuExpanded;
         private int _sonyuPage;
+#endif
         private string _openDropdown = "";
+#if SETUP
         private Vector2 _dropdownScroll = Vector2.zero;
+#endif
         private Vector2 _panelScroll = Vector2.zero;
         private bool _positionInitialized;
         private ConfigEntry<KeyboardShortcut> _shortcutCapture;
@@ -68,8 +91,7 @@ namespace AutoKiss
                     return false;
                 }
 
-                PanelSurface surface = GetCurrentSurface();
-                UpdateSurface(surface);
+                PanelSurface surface = _surface;
                 if (surface == PanelSurface.None)
                 {
                     return false;
@@ -77,14 +99,20 @@ namespace AutoKiss
 
                 Vector3 raw = Input.mousePosition;
                 Vector2 guiPoint = new Vector2(raw.x, Screen.height - raw.y);
-                if (GetIconRect().Contains(guiPoint))
+                if (_config.ShowPanelIcon.Value && GetIconRect().Contains(guiPoint))
                 {
                     // In the H scene the collapsed icon is intentionally hover-only. Merely moving
                     // the pointer over that invisible hotspot must not interrupt an active kiss; only
                     // the click that opens it receives input priority.
                     return surface != PanelSurface.HScene || _expanded || IsAnyMouseButtonDown();
                 }
-                return _expanded && _positionInitialized && _windowRect.Contains(guiPoint);
+                if (!_expanded)
+                {
+                    return false;
+                }
+                EnsureWindowPosition();
+                ClampWindowToScreen();
+                return _windowRect.Contains(guiPoint);
             }
         }
 
@@ -93,11 +121,7 @@ namespace AutoKiss
         // the pointer is over this panel reduces click-through without installing broad game patches.
         internal void SuppressUnderlyingLegacyClick()
         {
-            if (!IsPointerBlocking)
-            {
-                return;
-            }
-
+            // The session calls this only after checking IsPointerBlocking for this frame.
             try
             {
                 if (IsAnyMouseButtonDown())
@@ -130,11 +154,15 @@ namespace AutoKiss
             ProcessShortcutCapture();
 
             Rect iconRect = GetIconRect();
+#if SETUP
+            string iconText = _expanded ? "HS-" : "HS+";
+#else
             string iconText = _expanded ? "AK-" : "AK+";
+#endif
             GUIStyle iconStyle = surface == PanelSurface.HScene && !_expanded
                 ? _hoverOnlyIconStyle
                 : _iconStyle;
-            if (GUI.Button(iconRect, iconText, iconStyle))
+            if (_config.ShowPanelIcon.Value && GUI.Button(iconRect, iconText, iconStyle))
             {
                 _expanded = !_expanded;
                 CloseTransientControls();
@@ -148,35 +176,40 @@ namespace AutoKiss
                     WindowId,
                     _windowRect,
                     DrawWindow,
-                    "AutoKiss Flow - H setup",
+                    Plugin.PluginName,
                     _windowStyle);
             }
 
             ConsumePointerEvent();
         }
 
+#if SETUP
+        // The entry scene can remain loaded behind gameplay, or be non-active on return.
+        // Gameplay shells are authoritative; a preview controller is not gameplay.
+        internal static bool IsFreeHEntry()
+        {
+            return RuntimeUtil.IsSceneLoaded("FreeH") &&
+                !RuntimeUtil.IsSceneLoaded("H") && !RuntimeUtil.IsSceneLoaded("HProc");
+        }
+#endif
+
         private PanelSurface GetCurrentSurface()
         {
-            if (_config == null || !_config.ShowPreHSettingsPanel.Value)
-            {
-                return PanelSurface.None;
-            }
-
+#if SETUP
+            return IsFreeHEntry() ? PanelSurface.FreeH : PanelSurface.None;
+#else
             string scene = RuntimeUtil.GetActiveSceneName();
             if (String.Equals(scene, "FreeH", StringComparison.OrdinalIgnoreCase))
             {
                 return PanelSurface.FreeH;
             }
-
-            // During KKS H scenes the active scene often becomes the additive map scene (for example
-            // ShowerRoom), so active-scene-name matching alone is not reliable. H/HProc remain loaded
-            // as the H-scene shell and are cheap to query through RuntimeUtil's cached reflection path.
+            // The active scene can be an additive map during gameplay.
             if (RuntimeUtil.IsSceneLoaded("H") || RuntimeUtil.IsSceneLoaded("HProc"))
             {
                 return PanelSurface.HScene;
             }
-
             return PanelSurface.None;
+#endif
         }
 
         private void UpdateSurface(PanelSurface surface)
@@ -191,22 +224,42 @@ namespace AutoKiss
             _panelScroll = Vector2.zero;
             CloseTransientControls();
 
-            if (surface == PanelSurface.FreeH)
+            _expanded = surface == PanelSurface.FreeH && _config.OpenPanelOnFreeH.Value;
+        }
+
+        internal void RefreshSurface()
+        {
+            UpdateSurface(GetCurrentSurface());
+        }
+
+        internal void ResetSurface()
+        {
+            UpdateSurface(PanelSurface.None);
+        }
+
+        internal void CancelShortcutCapture()
+        {
+            _shortcutCapture = null;
+        }
+
+        internal bool TryToggleFromShortcut()
+        {
+            if (_surface == PanelSurface.None || !_config.TogglePanelKey.Value.IsDown())
             {
-                _expanded = true;
+                return false;
             }
-            else if (surface == PanelSurface.HScene)
-            {
-                // Free H remains immediately visible, while entering the actual H scene starts with
-                // only the invisible top-right hotspot requested for unobtrusive runtime access.
-                _expanded = false;
-            }
+
+            _expanded = !_expanded;
+            CloseTransientControls();
+            return true;
         }
 
         private void CloseTransientControls()
         {
+#if SETUP
             _positionExpanded = false;
             _sonyuExpanded = false;
+#endif
             _openDropdown = "";
             _shortcutCapture = null;
         }
@@ -223,13 +276,24 @@ namespace AutoKiss
             }
         }
 
-        private static Rect GetIconRect()
+        private Rect GetIconRect()
         {
+            float size = Mathf.Min(IconSize, Mathf.Min(Screen.width, Screen.height));
+            if (_surface == PanelSurface.FreeH)
+                size = Mathf.Min(size, Mathf.Min(Screen.width / 2f, Screen.height / 2f));
+            float top = 14f + 2f * size;
+            float y = Mathf.Min(top, Screen.height - size);
+            if (_surface == PanelSurface.FreeH)
+            {
+                float gap = Mathf.Min(6f, Mathf.Max(0f, Screen.height - 2f * size));
+                y = Mathf.Min(top, Screen.height - 2f * size - gap);
+#if SETUP
+                y += size + gap;
+#endif
+            }
             return new Rect(
-                Mathf.Max(8f, Screen.width - IconSize - 14f),
-                14f,
-                IconSize,
-                IconSize);
+                Mathf.Clamp(Mathf.Max(8f, Screen.width - size - 14f), 0f, Screen.width - size),
+                y, size, size);
         }
 
         private void EnsureWindowPosition()
@@ -240,18 +304,32 @@ namespace AutoKiss
             }
 
             _positionInitialized = true;
-            float height = Mathf.Max(220f, Mathf.Min(700f, Screen.height - 86f));
-            float x = Mathf.Max(8f, Screen.width - WindowWidth - 18f);
-            _windowRect = new Rect(x, 62f, WindowWidth, height);
+#if SETUP
+            const float top = 110f;
+#else
+            const float top = 62f;
+#endif
+            _windowRect = new Rect(Screen.width - WindowWidth - 18f, top, WindowWidth, 700f);
         }
 
         private void ClampWindowToScreen()
         {
-            float maxX = Mathf.Max(0f, Screen.width - _windowRect.width);
-            float maxY = Mathf.Max(0f, Screen.height - 36f);
-            _windowRect.x = Mathf.Clamp(_windowRect.x, 0f, maxX);
-            _windowRect.y = Mathf.Clamp(_windowRect.y, 0f, maxY);
-            _windowRect.height = Mathf.Max(180f, Mathf.Min(_windowRect.height, Screen.height - _windowRect.y - 8f));
+            // Leave the shared right-hand icon column clear even when both windows overlap.
+            float right = _surface == PanelSurface.FreeH
+                ? Mathf.Max(1f, GetIconRect().x - 6f)
+                : Screen.width;
+            _windowRect.width = Mathf.Min(WindowWidth, right);
+#if SETUP
+            const float top = 110f;
+#else
+            const float top = 62f;
+#endif
+            float y = Mathf.Min(top, Mathf.Max(0f, Screen.height - 220f));
+            _windowRect.height = Mathf.Min(700f, Screen.height - y);
+            if (_surface == PanelSurface.HScene)
+                _windowRect.height = Mathf.Min(Screen.height, Mathf.Max(220f, Mathf.Min(700f, Screen.height - 86f)));
+            _windowRect.x = Mathf.Clamp(_windowRect.x, 0f, Mathf.Max(0f, right - _windowRect.width));
+            _windowRect.y = Mathf.Clamp(_windowRect.y, 0f, Mathf.Max(0f, Screen.height - _windowRect.height));
         }
 
         private void EnsureStyles()
@@ -345,7 +423,7 @@ namespace AutoKiss
             }
 
             Vector2 point = current.mousePosition;
-            bool inside = GetIconRect().Contains(point) ||
+            bool inside = (_config.ShowPanelIcon.Value && GetIconRect().Contains(point)) ||
                 (_expanded && _positionInitialized && _windowRect.Contains(point));
             if (inside)
             {
@@ -355,8 +433,15 @@ namespace AutoKiss
 
         private void DrawWindow(int id)
         {
+            if (GUILayout.Button("Close"))
+            {
+                _expanded = false;
+                CloseTransientControls();
+            }
+
             _panelScroll = GUILayout.BeginScrollView(_panelScroll, false, true);
 
+#if !SETUP
             DrawSectionHeader("Kiss");
             DrawBool(_config.AutoKissEnabled, "AutoKiss");
             DrawBool(_config.AlwaysKiss, "Always Kiss");
@@ -367,6 +452,12 @@ namespace AutoKiss
             DrawBool(_config.EnableInHoushi, "Houshi (Serv)");
             DrawBool(_config.EnableInSonyu, "Sonyu (Insert)");
 
+            DrawSectionHeader("Kiss Distance (Camera-to-Mouth)");
+            DrawDistance(_config.StartDistance, "StartDistance");
+            DrawDistance(_config.EndDistance, "EndDistance");
+#endif
+
+#if SETUP
             DrawSectionHeader("Initial H location");
             DrawBool(_config.OverrideInitialHLocation, "Override initial location");
             bool previousEnabled = GUI.enabled;
@@ -401,7 +492,7 @@ namespace AutoKiss
                 "clothes-preset");
             GUI.enabled = previousEnabled;
 
-            DrawSectionHeader("Aibu -> Sonyu");
+            DrawSectionHeader("Aibu (Tease) -> Sonyu (Insert)");
             DrawBool(_config.AutoTransitionAibuToSonyu, "Auto transition");
             previousEnabled = GUI.enabled;
             GUI.enabled = previousEnabled && _config.AutoTransitionAibuToSonyu.Value;
@@ -410,29 +501,36 @@ namespace AutoKiss
             DrawBool(_config.ShowAibuToSonyuCountdown, "Show countdown");
             GUI.enabled = previousEnabled;
 
+#endif
+            DrawSectionHeader("Panel");
+            DrawBool(_config.OpenPanelOnFreeH, "Open on entering Free H");
+            DrawBool(_config.ShowPanelIcon, "Show panel icon");
+
             DrawSectionHeader("Shortcuts");
+            DrawShortcut(
+                _config.TogglePanelKey,
+                "Toggle panel",
+                NoShortcut);
+#if !SETUP
             DrawShortcut(
                 _config.ToggleAutoKissKey,
                 "Toggle AutoKiss",
-                new KeyboardShortcut(KeyCode.None));
+                NoShortcut);
             DrawShortcut(
                 _config.ToggleAlwaysKissKey,
                 "Toggle Always Kiss",
-                new KeyboardShortcut(KeyCode.K));
-            DrawShortcut(
-                _config.ToggleAibuKissModeKey,
-                "Toggle Aibu kiss mode",
-                new KeyboardShortcut(KeyCode.None));
+                AlwaysKissShortcut);
+#endif
             if (_shortcutCapture != null)
             {
                 GUILayout.Label("Press a key (hold Ctrl/Alt/Shift for modifiers). Esc cancels; Backspace/Delete clears the binding.");
             }
 
             GUILayout.Space(6f);
-            GUILayout.Label("Changes are saved to the same AutoKiss Flow settings used by Configuration Manager.");
+            GUILayout.Label("Changes are saved to the same settings used by Configuration Manager.");
 
             GUILayout.EndScrollView();
-            GUI.DragWindow(new Rect(0f, 0f, WindowWidth - 4f, 24f));
+            GUI.DragWindow(new Rect(0f, 0f, Mathf.Max(0f, _windowRect.width - 4f), 24f));
         }
 
         private void DrawSectionHeader(string text)
@@ -449,6 +547,30 @@ namespace AutoKiss
             }
         }
 
+#if !SETUP
+        private static void DrawDistance(ConfigEntry<float> entry, string label)
+        {
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(label, GUILayout.Width(128f));
+            float next = entry.Value;
+            if (GUILayout.Button("-", GUILayout.Width(28f)))
+            {
+                next -= 0.01f;
+            }
+            GUILayout.Label(entry.Value.ToString("0.00") + " m", GUILayout.Width(72f));
+            if (GUILayout.Button("+", GUILayout.Width(28f)))
+            {
+                next += 0.01f;
+            }
+            if (next != entry.Value)
+            {
+                entry.Value = (float)entry.Description.AcceptableValues.Clamp(next);
+            }
+            GUILayout.FlexibleSpace();
+            GUILayout.EndHorizontal();
+        }
+
+#endif
         private void DrawShortcut(
             ConfigEntry<KeyboardShortcut> entry,
             string label,
@@ -463,8 +585,10 @@ namespace AutoKiss
             {
                 _shortcutCapture = entry;
                 _openDropdown = "";
+#if SETUP
                 _positionExpanded = false;
                 _sonyuExpanded = false;
+#endif
             }
 
             bool previousEnabled = GUI.enabled;
@@ -538,7 +662,7 @@ namespace AutoKiss
             {
                 if (_log != null)
                 {
-                    _log.LogWarning("AutoKiss Flow settings shortcut capture failed: " + exception.Message);
+                    _log.LogWarning(Plugin.PluginName + " settings shortcut capture failed: " + exception.Message);
                 }
                 _shortcutCapture = null;
             }
@@ -578,16 +702,10 @@ namespace AutoKiss
             }
         }
 
+#if !SETUP
         private void DrawFinishBehaviorDropdown()
         {
             const string Key = "finish-behavior";
-            FinishDuringAutoKissBehavior[] values = new FinishDuringAutoKissBehavior[]
-            {
-                FinishDuringAutoKissBehavior.AllowFinishAndStopKiss,
-                FinishDuringAutoKissBehavior.SuppressFinishAndKeepKiss,
-                FinishDuringAutoKissBehavior.AllowFinishAndKeepKiss,
-                FinishDuringAutoKissBehavior.RandomPerFinish
-            };
 
             GUILayout.BeginHorizontal();
             GUILayout.Label("Finish during AutoKiss", GUILayout.Width(150f));
@@ -595,12 +713,6 @@ namespace AutoKiss
             {
                 bool opening = !String.Equals(_openDropdown, Key, StringComparison.Ordinal);
                 _openDropdown = opening ? Key : "";
-                _dropdownScroll = Vector2.zero;
-                if (opening)
-                {
-                    _positionExpanded = false;
-                    _sonyuExpanded = false;
-                }
             }
             GUILayout.EndHorizontal();
 
@@ -610,9 +722,9 @@ namespace AutoKiss
             }
 
             GUILayout.BeginVertical(GUI.skin.box);
-            for (int i = 0; i < values.Length; i++)
+            for (int i = 0; i < FinishChoices.Length; i++)
             {
-                FinishDuringAutoKissBehavior value = values[i];
+                FinishDuringAutoKissBehavior value = FinishChoices[i];
                 string prefix = value == _config.FinishDuringAutoKiss.Value ? "[x] " : "";
                 if (GUILayout.Button(prefix + FormatFinishBehavior(value), GUILayout.ExpandWidth(true)))
                 {
@@ -638,7 +750,9 @@ namespace AutoKiss
                     return "Allow finish + stop kiss";
             }
         }
+#endif
 
+#if SETUP
         private void DrawStringDropdown(
             string label,
             ConfigEntry<string> entry,
@@ -683,7 +797,8 @@ namespace AutoKiss
 
         private void DrawHPositionSelector()
         {
-            HPositionInfo[] positions = HPositionCatalog.Snapshot(_log);
+            HPositionCatalog.EnsureGameCatalogLoaded(_log);
+            bool opening = false;
             string current = HPositionCatalog.Describe(_config.InitialHPosition.Value, _log);
 
             GUILayout.BeginHorizontal();
@@ -693,17 +808,14 @@ namespace AutoKiss
                 _positionExpanded = !_positionExpanded;
                 _openDropdown = "";
                 _sonyuExpanded = false;
-                if (_positionExpanded)
-                {
-                    _positionPage = FindPositionPage(positions, _config.InitialHPosition.Value);
-                }
+                opening = _positionExpanded;
             }
             GUILayout.EndHorizontal();
 
             // Match Configuration Manager's first-run guidance. The compact panel is often the
             // first place a user sees this selector, so explain the one-time H-scene discovery
             // requirement whenever no concrete catalog entries are available yet.
-            if (positions.Length <= 1 && !HPositionCatalog.GameCatalogLoaded)
+            if (!HPositionCatalog.HasConcreteEntries && !HPositionCatalog.GameCatalogLoaded)
             {
                 bool previousEnabled = GUI.enabled;
                 GUI.enabled = true;
@@ -714,6 +826,12 @@ namespace AutoKiss
             if (!_positionExpanded)
             {
                 return;
+            }
+
+            HPositionInfo[] positions = HPositionCatalog.Snapshot(_log);
+            if (opening)
+            {
+                _positionPage = FindPositionPage(positions, _config.InitialHPosition.Value);
             }
 
             int pageCount = Math.Max(1, (positions.Length + PageSize - 1) / PageSize);
@@ -739,11 +857,12 @@ namespace AutoKiss
 
         private void DrawSonyuSelector()
         {
-            SonyuPositionInfo[] positions = SonyuPositionCatalog.Snapshot(_log);
+            SonyuPositionCatalog.EnsureGameCatalogLoaded(_log);
+            SonyuPositionInfo[] positions = _sonyuExpanded ? SonyuPositionCatalog.Snapshot(_log) : null;
             string current = SonyuPositionCatalog.Describe(_config.SonyuTargetPosition.Value, _log);
 
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Sonyu target", GUILayout.Width(128f));
+            GUILayout.Label("Sonyu (Insert) target", GUILayout.Width(128f));
             if (GUILayout.Button((_sonyuExpanded ? "▲ " : "▼ ") + current, GUILayout.ExpandWidth(true)))
             {
                 _sonyuExpanded = !_sonyuExpanded;
@@ -751,6 +870,10 @@ namespace AutoKiss
                 _positionExpanded = false;
                 if (_sonyuExpanded)
                 {
+                    if (positions == null)
+                    {
+                        positions = SonyuPositionCatalog.Snapshot(_log);
+                    }
                     _sonyuPage = FindSonyuPage(positions, _config.SonyuTargetPosition.Value);
                 }
             }
@@ -850,6 +973,7 @@ namespace AutoKiss
             return 0;
         }
 
+#endif
         public void Dispose()
         {
             if (_disposed)
